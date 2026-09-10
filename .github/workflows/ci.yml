@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  redaction:
+    name: Redaction regression tests (macOS)
+    runs-on: macos-14
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Check Bash syntax
+        run: bash -n machunt.sh tests/test_redaction.sh
+
+      - name: Run redaction regression tests
+        run: bash tests/test_redaction.sh

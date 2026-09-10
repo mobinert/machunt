@@ -41,9 +41,22 @@ sudo ./machunt.sh     # full scan — system daemons, all ports, TCC
 ./machunt.sh --html   # also emit a designed HTML report (open in any browser)
 ./machunt.sh --json   # also emit a machine-readable summary
 ./machunt.sh --deep   # add slower checks (unified-log triage of the last 12h)
+./machunt.sh --redact # scrub local identity from shareable output
 ```
 
 The timestamped report is saved **in the directory you run the tool from**, and a copy is placed on your **Desktop** (disable with `--no-desktop`). Add `--html` for a self-contained visual report, or `--json` for a `machunt_summary_*.json`, alongside it. Every run also prints a **0–100 security-posture score** with a letter grade.
+
+### Sharing a report safely
+
+Use `--redact` whenever a report, screenshot, or demo may leave your Mac:
+
+```bash
+./machunt.sh --redact --html --json --no-desktop
+```
+
+Redaction is applied consistently to terminal output, the text report, recorded findings, HTML, and JSON. It masks the current home-directory path, login identities, and the hostname variants macOS exposes. Security findings, paths outside your home directory, scores, and severity counts remain intact so the report is still useful.
+
+> Redaction is a focused privacy safeguard, not a general-purpose anonymizer. Review a report before publishing it: filenames, application names, network addresses, domains, and other scan evidence may still be sensitive by design.
 
 ---
 
@@ -151,6 +164,7 @@ shasum -a 256 /path/to/suspicious/binary    # then look the hash up on VirusTota
 - [x] Unified-log triage for suspicious spawns (`--deep`)
 - [x] Notarization (`spctl`) check per persistence binary
 - [x] XProtect / update-freshness, DYLD-injection &amp; trusted-cert checks
+- [x] Share-safe identity scrubbing across text, HTML, and JSON (`--redact`)
 - [ ] `--baseline-accept` flag to update the baseline in one step
 - [ ] Optional signed JSON export for fleet/SIEM ingestion
 

@@ -55,9 +55,8 @@ Options:
   --json          Also write a machine-readable JSON summary of findings
   --deep          Enable slower deep checks (unified-log triage of the
                   last 12h for suspicious process spawns)
-  --redact        Mask machine identifiers (hostname, username) in all
-                  output so a report or screen recording can be shared
-                  publicly without revealing who or what you are
+  --redact        Mask home paths, hostname variants, and login identities
+                  in terminal, text, HTML, and JSON output before sharing
   --no-desktop    Do not place a copy of the report on the Desktop
   -h, --help      Show this help
 
@@ -70,10 +69,136 @@ EOF
   esac
 done
 
-# Machine-identifier accessors — with --redact these return placeholders so a
-# report or demo recording can be published without leaking your name/host.
-_host_id() { if [ "$WANT_REDACT" -eq 1 ]; then printf '[redacted]'; else scutil --get ComputerName 2>/dev/null || hostname; fi; }
-_user_id() { if [ "$WANT_REDACT" -eq 1 ]; then printf '[redacted]'; else whoami; fi; }
+# Redaction is applied at every output boundary, not only to the report header.
+# Keep the identifiers in memory so system-command output, findings, HTML, and
+# JSON all pass through the same literal scrubber.  The test-only overrides make
+# the filter deterministic in CI; normal runs always discover local values.
+REDACT_HOME=""
+REDACT_USER1=""; REDACT_USER2=""; REDACT_USER3=""; REDACT_USER4=""
+REDACT_HOST1=""; REDACT_HOST2=""; REDACT_HOST3=""; REDACT_HOST4=""
+
+init_redaction() {
+  [ "$WANT_REDACT" -eq 1 ] || [ "${MACHUNT_REDACTION_TEST_MODE:-0}" = "1" ] || return 0
+  if [ "${MACHUNT_REDACTION_TEST_MODE:-0}" = "1" ]; then
+    REDACT_HOME="${MACHUNT_TEST_HOME-/Users/alice}"
+    REDACT_USER1="${MACHUNT_TEST_USER-alice}"
+    REDACT_USER2="${MACHUNT_TEST_SUDO_USER-operator}"
+    REDACT_USER3="${MACHUNT_TEST_LOGNAME-analyst}"
+    REDACT_USER4="${MACHUNT_TEST_CONSOLE_USER-consoleuser}"
+    REDACT_HOST1="${MACHUNT_TEST_HOSTNAME-alice-mac.example.test}"
+    REDACT_HOST2="${MACHUNT_TEST_NETWORK_HOST-alice-mac.example.test}"
+    REDACT_HOST3="${MACHUNT_TEST_LOCAL_HOST-alice-mac}"
+    REDACT_HOST4="${MACHUNT_TEST_COMPUTER_NAME-Alice MacBook Pro}"
+    return 0
+  fi
+
+  REDACT_HOME="${HOME:-}"
+  REDACT_USER1="$(id -un 2>/dev/null || whoami 2>/dev/null)"
+  REDACT_USER2="${SUDO_USER:-}"
+  REDACT_USER3="${LOGNAME:-${USER:-}}"
+  REDACT_USER4="$(stat -f '%Su' /dev/console 2>/dev/null)"
+  REDACT_HOST1="$(hostname 2>/dev/null)"
+  REDACT_HOST2="$(scutil --get HostName 2>/dev/null)"
+  REDACT_HOST3="$(scutil --get LocalHostName 2>/dev/null)"
+  REDACT_HOST4="$(scutil --get ComputerName 2>/dev/null)"
+}
+init_redaction
+
+redact_stream() {
+  if [ "$WANT_REDACT" -ne 1 ]; then
+    cat
+    return
+  fi
+
+  MACHUNT_R_HOME="$REDACT_HOME" \
+  MACHUNT_R_USER1="$REDACT_USER1" MACHUNT_R_USER2="$REDACT_USER2" \
+  MACHUNT_R_USER3="$REDACT_USER3" MACHUNT_R_USER4="$REDACT_USER4" \
+  MACHUNT_R_HOST1="$REDACT_HOST1" MACHUNT_R_HOST2="$REDACT_HOST2" \
+  MACHUNT_R_HOST3="$REDACT_HOST3" MACHUNT_R_HOST4="$REDACT_HOST4" \
+  awk '
+    function token_char(char) { return char ~ /[[:alnum:]_.-]/ }
+    function safe_home(value) { return length(value) > 1 && substr(value, 1, 1) == "/" }
+    function safe_user(value) {
+      return length(value) > 1 && value !~ /^(root|admin|daemon|nobody|unknown|loginwindow)$/ && value !~ /^_/
+    }
+    function safe_host(value) {
+      return length(value) > 1 && value !~ /^(localhost|localhost.localdomain|unknown)$/
+    }
+    function replace_path_prefix(text, path, replacement,    at, right, out) {
+      out = ""
+      while ((at = index(text, path)) > 0) {
+        right = substr(text, at + length(path), 1)
+        if (right == "" || right == "/") {
+          out = out substr(text, 1, at - 1) replacement
+        } else {
+          out = out substr(text, 1, at + length(path) - 1)
+        }
+        text = substr(text, at + length(path))
+      }
+      return out text
+    }
+    function replace_home(text, home) {
+      if (!safe_home(home)) return text
+      return replace_path_prefix(text, home, "[redacted-home]")
+    }
+    function replace_user_home(text, user) {
+      if (!safe_user(user)) return text
+      return replace_path_prefix(text, "/Users/" user, "[redacted-home]")
+    }
+    function replace_bounded(text, needle, replacement,    at, found, left, right, out, pos) {
+      out = ""
+      pos = 1
+      while ((found = index(substr(text, pos), needle)) > 0) {
+        at = pos + found - 1
+        left = at > 1 ? substr(text, at - 1, 1) : ""
+        right = substr(text, at + length(needle), 1)
+        out = out substr(text, pos, at - pos)
+        if ((left == "" || !token_char(left)) && (right == "" || !token_char(right))) {
+          out = out replacement
+        } else {
+          out = out needle
+        }
+        pos = at + length(needle)
+      }
+      return out substr(text, pos)
+    }
+    function replace_user(text, user) {
+      if (!safe_user(user)) return text
+      return replace_bounded(text, user, "[redacted-user]")
+    }
+    function replace_host(text, host) {
+      if (!safe_host(host)) return text
+      return replace_bounded(text, host, "[redacted-host]")
+    }
+    {
+      line = $0
+      line = replace_home(line, ENVIRON["MACHUNT_R_HOME"])
+      line = replace_host(line, ENVIRON["MACHUNT_R_HOST1"])
+      line = replace_host(line, ENVIRON["MACHUNT_R_HOST2"])
+      line = replace_host(line, ENVIRON["MACHUNT_R_HOST3"])
+      line = replace_host(line, ENVIRON["MACHUNT_R_HOST4"])
+      line = replace_user_home(line, ENVIRON["MACHUNT_R_USER1"])
+      line = replace_user_home(line, ENVIRON["MACHUNT_R_USER2"])
+      line = replace_user_home(line, ENVIRON["MACHUNT_R_USER3"])
+      line = replace_user_home(line, ENVIRON["MACHUNT_R_USER4"])
+      line = replace_user(line, ENVIRON["MACHUNT_R_USER1"])
+      line = replace_user(line, ENVIRON["MACHUNT_R_USER2"])
+      line = replace_user(line, ENVIRON["MACHUNT_R_USER3"])
+      line = replace_user(line, ENVIRON["MACHUNT_R_USER4"])
+      print line
+    }
+  '
+}
+
+_host_id() { if [ "$WANT_REDACT" -eq 1 ]; then printf '[redacted-host]'; else scutil --get ComputerName 2>/dev/null || hostname; fi; }
+_user_id() { if [ "$WANT_REDACT" -eq 1 ]; then printf '[redacted-user]'; else whoami; fi; }
+
+# A narrow test seam: stream stdin through the production filter without
+# running macOS probes. It is intentionally undocumented for end users.
+if [ "${MACHUNT_REDACTION_TEST_MODE:-0}" = "1" ]; then
+  redact_stream
+  exit $?
+fi
 
 # ----- Output setup --------------------------------------------------
 TS="$(date +%Y%m%d_%H%M%S)"
@@ -81,7 +206,10 @@ TS="$(date +%Y%m%d_%H%M%S)"
 # working directory), not the home folder.
 RUN_DIR="$(pwd)"
 REPORT="${RUN_DIR}/machunt_report_${TS}.txt"
-: > "$REPORT" 2>/dev/null || { echo "Cannot write report to $RUN_DIR — run from a writable directory."; exit 1; }
+: > "$REPORT" 2>/dev/null || {
+  printf 'Cannot write report to %s — run from a writable directory.\n' "$RUN_DIR" | redact_stream >&2
+  exit 1
+}
 
 # Findings are recorded — with a severity and the module that raised them —
 # to a single temp file so that counts and grouping survive subshells (many
@@ -100,8 +228,10 @@ else
   R=""; G=""; Y=""; B=""; C=""; M=""; BOLD=""; N=""
 fi
 
-# log: echo to screen AND append to report (stripped of color)
-log() { printf '%s\n' "$*" | tee -a "$REPORT" >/dev/null; printf '%s\n' "$*"; }
+# log/capture: every line written to the console or text report is scrubbed at
+# the sink. This catches identifiers emitted by system commands as well as ours.
+log() { printf '%s\n' "$*" | redact_stream | tee -a "$REPORT"; }
+capture() { redact_stream | tee -a "$REPORT"; }
 section() {
   CURRENT_MODULE="$*"
   log ""
@@ -117,7 +247,7 @@ record() {
   local sev="$1"; shift
   local msg="$*"
   msg="${msg//$'\t'/ }"        # keep the TAB delimiter clean
-  printf '%s\t%s\t%s\n' "$sev" "$CURRENT_MODULE" "$msg" >> "$FIND_FILE"
+  printf '%s\t%s\t%s\n' "$sev" "$CURRENT_MODULE" "$msg" | redact_stream >> "$FIND_FILE"
 }
 # Finding severities, worst → mildest:
 crit()  { log "  ${R}${BOLD}[CRIT]${N} $*"; record crit "$*"; }   # weakened defenses / active-compromise signal
@@ -270,22 +400,22 @@ done
 section "3. PERSISTENCE — Login Items & Background Tasks"
 
 info "User login items (System Settings → General → Login Items):"
-osascript -e 'tell application "System Events" to get the name of every login item' 2>/dev/null | tr ',' '\n' | sed 's/^ */    /' | tee -a "$REPORT"
+osascript -e 'tell application "System Events" to get the name of every login item' 2>/dev/null | tr ',' '\n' | sed 's/^ */    /' | capture
 
 # Modern background task agents (macOS 13+)
 if command -v sfltool >/dev/null 2>&1; then
   info "Registered background items (sfltool):"
-  sfltool dumpbtm 2>/dev/null | grep -iE 'Name:|Developer Name:|Type:|Disposition:' | sed 's/^/    /' | tee -a "$REPORT"
+  sfltool dumpbtm 2>/dev/null | grep -iE 'Name:|Developer Name:|Type:|Disposition:' | sed 's/^/    /' | capture
 fi
 
 # =====================================================================
 section "4. PERSISTENCE — Cron, periodic, at, login hooks, emond"
 
 info "User crontab:"
-crontab -l 2>/dev/null | grep -v '^#' | sed 's/^/    /' | tee -a "$REPORT" || ok "    none"
+crontab -l 2>/dev/null | grep -v '^#' | sed 's/^/    /' | capture || ok "    none"
 
 for f in /etc/crontab /usr/lib/cron/tabs/* /var/at/tabs/*; do
-  [ -e "$f" ] && warn "Cron/at entry present: $f" && cat "$f" 2>/dev/null | sed 's/^/      /' | tee -a "$REPORT"
+  [ -e "$f" ] && warn "Cron/at entry present: $f" && cat "$f" 2>/dev/null | sed 's/^/      /' | capture
 done
 
 # Legacy LoginHook / LogoutHook (almost always malicious on modern macOS)
@@ -301,12 +431,12 @@ fi
 # emond (event monitor) — deprecated, abused for persistence
 if [ -d /etc/emond.d/rules ] && ls -A /etc/emond.d/rules 2>/dev/null | grep -qv SampleRules; then
   warn "Non-sample emond rules present in /etc/emond.d/rules — inspect"
-  ls -la /etc/emond.d/rules 2>/dev/null | sed 's/^/    /' | tee -a "$REPORT"
+  ls -la /etc/emond.d/rules 2>/dev/null | sed 's/^/    /' | capture
 fi
 
 # periodic scripts that aren't Apple's
 info "Custom /etc/periodic scripts (Apple ships a known set):"
-find /etc/periodic -type f 2>/dev/null | sed 's/^/    /' | tee -a "$REPORT"
+find /etc/periodic -type f 2>/dev/null | sed 's/^/    /' | capture
 
 # =====================================================================
 section "5. CONFIGURATION PROFILES (MDM / forced settings)"
@@ -315,7 +445,7 @@ section "5. CONFIGURATION PROFILES (MDM / forced settings)"
 prof="$(profiles list -all 2>/dev/null; profiles show 2>/dev/null)"
 if echo "$prof" | grep -qiE 'attribute|profileIdentifier|_computerlevel'; then
   alert "Configuration profile(s) installed — review carefully:"
-  echo "$prof" | sed 's/^/    /' | tee -a "$REPORT"
+  echo "$prof" | sed 's/^/    /' | capture
 else
   ok "No configuration profiles installed"
 fi
@@ -323,11 +453,11 @@ fi
 # =====================================================================
 section "6. KERNEL & SYSTEM EXTENSIONS"
 info "Third-party kernel extensions (non-Apple kexts):"
-kextstat 2>/dev/null | grep -v com.apple | sed 's/^/    /' | tee -a "$REPORT" || ok "    none (or restricted)"
+kextstat 2>/dev/null | grep -v com.apple | sed 's/^/    /' | capture || ok "    none (or restricted)"
 
 if command -v systemextensionsctl >/dev/null 2>&1; then
   info "System extensions:"
-  systemextensionsctl list 2>/dev/null | grep -iE 'enabled|activated' | sed 's/^/    /' | tee -a "$REPORT"
+  systemextensionsctl list 2>/dev/null | grep -iE 'enabled|activated' | sed 's/^/    /' | capture
 fi
 
 # =====================================================================
@@ -359,33 +489,33 @@ done
 section "8. NETWORK — listening ports & active connections"
 info "Processes LISTENING for inbound connections:"
 if [ $IS_ROOT -eq 1 ]; then
-  lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR==1 || $1 !~ /^(rapportd|sharingd|ControlCe|launchd)$/' | sed 's/^/    /' | tee -a "$REPORT"
+  lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR==1 || $1 !~ /^(rapportd|sharingd|ControlCe|launchd)$/' | sed 's/^/    /' | capture
 else
-  lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | sed 's/^/    /' | tee -a "$REPORT"
+  lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | sed 's/^/    /' | capture
   info "(run with sudo to see ports owned by other users)"
 fi
 
 log ""
 info "Established OUTBOUND connections (where is your Mac talking to?):"
-lsof -nP -iTCP -sTCP:ESTABLISHED 2>/dev/null | awk 'NR==1{print;next} {print}' | sed 's/^/    /' | tee -a "$REPORT"
+lsof -nP -iTCP -sTCP:ESTABLISHED 2>/dev/null | awk 'NR==1{print;next} {print}' | sed 's/^/    /' | capture
 
 # =====================================================================
 section "9. DNS & HOSTS FILE TAMPERING"
 info "/etc/hosts non-default entries (redirects can hijack traffic):"
-grep -vE '^\s*#|^\s*$|^(127\.0\.0\.1|255\.255\.255\.255|::1|fe80|ff00|ff02)\b' /etc/hosts 2>/dev/null | sed 's/^/    /' | tee -a "$REPORT"
+grep -vE '^\s*#|^\s*$|^(127\.0\.0\.1|255\.255\.255\.255|::1|fe80|ff00|ff02)\b' /etc/hosts 2>/dev/null | sed 's/^/    /' | capture
 [ "$(grep -vcE '^\s*#|^\s*$|127\.0\.0\.1|255\.255|::1|fe80|ff00|ff02' /etc/hosts 2>/dev/null)" -gt 0 ] && warn "Custom hosts entries above — confirm you added them"
 
 info "Configured DNS servers (rogue DNS = silent redirection):"
-scutil --dns 2>/dev/null | grep 'nameserver\[' | sort -u | sed 's/^/    /' | tee -a "$REPORT"
+scutil --dns 2>/dev/null | grep 'nameserver\[' | sort -u | sed 's/^/    /' | capture
 
 info "Network proxies (malware sets proxies to intercept traffic):"
-scutil --proxy 2>/dev/null | grep -iE 'Enable|Proxy|HTTPS|HTTP ' | sed 's/^/    /' | tee -a "$REPORT"
+scutil --proxy 2>/dev/null | grep -iE 'Enable|Proxy|HTTPS|HTTP ' | sed 's/^/    /' | capture
 
 # =====================================================================
 section "10. BROWSER EXTENSIONS"
 # Adware/hijackers love browser extensions.
 info "Safari extensions:"
-ls "$HOME/Library/Safari/Extensions/" 2>/dev/null | sed 's/^/    /' | tee -a "$REPORT" || ok "    none"
+ls "$HOME/Library/Safari/Extensions/" 2>/dev/null | sed 's/^/    /' | capture || ok "    none"
 for chromedir in "$HOME/Library/Application Support/Google/Chrome" "$HOME/Library/Application Support/BraveSoftware/Brave-Browser" "$HOME/Library/Application Support/Microsoft Edge"; do
   if [ -d "$chromedir" ]; then
     info "Chromium extensions in $(basename "$(dirname "$chromedir")")/$(basename "$chromedir"):"
@@ -413,7 +543,7 @@ info "Changed in last 7 days under persistence / config dirs:"
 find /Library/LaunchAgents /Library/LaunchDaemons "$HOME/Library/LaunchAgents" \
      /etc /Library/PrivilegedHelperTools "$HOME/Library/Preferences" \
      -maxdepth 2 -type f -mtime -7 2>/dev/null \
-  | grep -vE '\.plist\.lockfile$|/com\.apple\.' | sed 's/^/    /' | tee -a "$REPORT"
+  | grep -vE '\.plist\.lockfile$|/com\.apple\.' | sed 's/^/    /' | capture
 
 # =====================================================================
 section "13. SHELL & ENVIRONMENT TAMPERING"
@@ -426,7 +556,7 @@ for rc in "$HOME/.zshrc" "$HOME/.zprofile" "$HOME/.bash_profile" "$HOME/.bashrc"
           | grep -v 'path_helper')"
   if [ -n "$hits" ]; then
     warn "Suspicious commands in $rc:"
-    echo "$hits" | sed 's/^/      /' | tee -a "$REPORT"
+    echo "$hits" | sed 's/^/      /' | capture
   fi
 done
 
@@ -469,7 +599,7 @@ dump_tcc() {
   if [ -r "$db" ]; then
     info "$scope privacy grants (service → app):"
     sqlite3 "$db" "SELECT service, client, CASE auth_value WHEN 2 THEN 'ALLOW' WHEN 3 THEN 'ALLOW' WHEN 0 THEN 'deny' ELSE 'set' END FROM access WHERE auth_value>0 ORDER BY service;" 2>/dev/null \
-      | sed 's/kTCCService//; s/|/  →  /g; s/^/    /' | tee -a "$REPORT"
+      | sed 's/kTCCService//; s/|/  →  /g; s/^/    /' | capture
   else
     warn "$scope TCC DB not readable — grant your terminal Full Disk Access (System Settings → Privacy & Security → Full Disk Access) or run with sudo to inspect camera/mic/screen grants"
   fi
@@ -513,11 +643,11 @@ if [ -f "$BASE" ]; then
   removed="$(comm -23 "$BASE" "$CUR")"
   if [ -n "$added" ]; then
     alert "NEW persistence / login items appeared since your baseline:"
-    echo "$added" | sed 's/^/      + /' | tee -a "$REPORT"
+    echo "$added" | sed 's/^/      + /' | capture
   else
     ok "No new persistence or login items since last baseline"
   fi
-  [ -n "$removed" ] && { info "Items removed since baseline (usually fine):"; echo "$removed" | sed 's/^/      - /' | tee -a "$REPORT"; }
+  [ -n "$removed" ] && { info "Items removed since baseline (usually fine):"; echo "$removed" | sed 's/^/      - /' | capture; }
   info "Accept current state as the new baseline:  cp \"$CUR\" \"$BASE\""
   info "Reset the baseline entirely:  rm \"$BASE\""
 else
@@ -530,10 +660,10 @@ rm -f "$CUR"
 section "18. LOCAL ACCOUNTS & SUDO PRIVILEGES"
 # Attackers add hidden/admin users or grant themselves passwordless sudo.
 info "Admin-group members (can sudo):"
-dscl . -read /Groups/admin GroupMembership 2>/dev/null | tr ' ' '\n' | grep -v '^GroupMembership:$' | sed 's/^/    /' | tee -a "$REPORT"
+dscl . -read /Groups/admin GroupMembership 2>/dev/null | tr ' ' '\n' | grep -v '^GroupMembership:$' | sed 's/^/    /' | capture
 
 info "Real login accounts (UID >= 501):"
-dscl . -list /Users UniqueID 2>/dev/null | awk '$2>=501 {print "    "$1" (uid "$2")"}' | tee -a "$REPORT"
+dscl . -list /Users UniqueID 2>/dev/null | awk '$2>=501 {print "    "$1" (uid "$2")"}' | capture
 
 # Hidden users (IsHidden=1) that can still log in are suspicious
 for u in $(dscl . -list /Users 2>/dev/null); do
@@ -551,7 +681,7 @@ if [ $IS_ROOT -eq 1 ]; then
     [ -e "$sf" ] || continue
     case "$(basename "$sf")" in README) continue ;; esac
     if grep -qE 'NOPASSWD|ALL *= *\(ALL' "$sf" 2>/dev/null; then
-      crit "Permissive sudoers rule in $sf:"; grep -vE '^\s*#|^\s*$' "$sf" 2>/dev/null | sed 's/^/        /' | tee -a "$REPORT"
+      crit "Permissive sudoers rule in $sf:"; grep -vE '^\s*#|^\s*$' "$sf" 2>/dev/null | sed 's/^/        /' | capture
     else
       info "    $sf"
     fi
@@ -568,7 +698,7 @@ for akf in /var/root/.ssh/authorized_keys "$HOME/.ssh/authorized_keys"; do
   n="$(grep -cvE '^\s*#|^\s*$' "$akf" 2>/dev/null)"
   if [ "$n" -gt 0 ] 2>/dev/null; then
     warn "$akf contains $n authorized key(s) — confirm every one is yours:"
-    grep -vE '^\s*#|^\s*$' "$akf" 2>/dev/null | awk '{print "        "$1" ... "$NF}' | tee -a "$REPORT"
+    grep -vE '^\s*#|^\s*$' "$akf" 2>/dev/null | awk '{print "        "$1" ... "$NF}' | capture
   fi
 done
 [ -r "$HOME/.ssh/authorized_keys" ] || [ -r /var/root/.ssh/authorized_keys ] || ok "No authorized_keys files present (no key-based SSH access configured)"
@@ -584,7 +714,7 @@ ssid="$(ipconfig getsummary en0 2>/dev/null | awk -F' SSID : ' '/ SSID :/{print 
 [ -n "$ssid" ] && log "    $ssid" || log "    (not on Wi-Fi or undetectable)"
 
 info "ARP neighbors (watch for the gateway IP mapped to an odd/duplicate MAC):"
-arp -an 2>/dev/null | sed 's/^/    /' | tee -a "$REPORT"
+arp -an 2>/dev/null | sed 's/^/    /' | capture
 # Duplicate MACs across different IPs can indicate ARP-spoofing
 dupmac="$(arp -an 2>/dev/null | grep -oE '([0-9a-f]{1,2}:){5}[0-9a-f]{1,2}' | sort | uniq -d)"
 [ -n "$dupmac" ] && warn "Same MAC appears for multiple IPs (possible ARP spoofing): $dupmac"
@@ -619,7 +749,7 @@ section "22. DYLD INJECTION & ENVIRONMENT PERSISTENCE"
 envp="$HOME/.MacOSX/environment.plist"
 if [ -f "$envp" ]; then
   alert "Legacy environment.plist present (classic injection vector): $envp"
-  /usr/libexec/PlistBuddy -c 'Print' "$envp" 2>/dev/null | sed 's/^/      /' | tee -a "$REPORT"
+  /usr/libexec/PlistBuddy -c 'Print' "$envp" 2>/dev/null | sed 's/^/      /' | capture
 else
   ok "No ~/.MacOSX/environment.plist"
 fi
@@ -631,7 +761,7 @@ for dir in "${LAUNCH_DIRS[@]}"; do
     envblock="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables' "$plist" 2>/dev/null)"
     if echo "$envblock" | grep -qi 'DYLD_'; then
       alert "launchd item injects DYLD_* into its target (library hijack): $(basename "$plist")"
-      echo "$envblock" | grep -i 'DYLD_' | sed 's/^/        /' | tee -a "$REPORT"
+      echo "$envblock" | grep -i 'DYLD_' | sed 's/^/        /' | capture
       dyld_hit=1
     fi
   done
@@ -647,7 +777,7 @@ trust="$(security dump-trust-settings 2>/dev/null; [ $IS_ROOT -eq 1 ] && securit
 tcount="$(echo "$trust" | grep -icE 'Cert [0-9]+:')"
 if [ "${tcount:-0}" -gt 0 ] 2>/dev/null; then
   alert "$tcount user/admin-added certificate trust setting(s) — confirm every one is expected:"
-  echo "$trust" | grep -iE 'Cert [0-9]+:|SecTrustSettingsResult|Number of' | sed 's/^/    /' | tee -a "$REPORT"
+  echo "$trust" | grep -iE 'Cert [0-9]+:|SecTrustSettingsResult|Number of' | sed 's/^/    /' | capture
 else
   ok "No user/admin-added certificate trust settings (only Apple's default roots)"
 fi
@@ -666,7 +796,7 @@ if [ "$WANT_DEEP" -eq 1 ]; then
           | grep -vE 'com\.apple|/System/|machunt|--predicate|--style syslog|eventMessage CONTAINS|log show' | head -40)"
   if [ -n "$susp" ]; then
     warn "Log lines worth a look (heuristic — may include benign developer activity):"
-    echo "$susp" | sed 's/^/    /' | tee -a "$REPORT"
+    echo "$susp" | sed 's/^/    /' | capture
   else
     ok "No obviously-suspicious spawn patterns in the last 12h"
   fi
@@ -812,7 +942,7 @@ HTMLHEAD
     printf 'Second opinions: KnockKnock / LuLu / BlockBlock (<a href="https://objective-see.org">objective-see.org</a>).<br>'
     printf 'Score = 100 &minus; (crit&times;30 + high&times;12 + med&times;4 + low&times;1), floored at 0.</footer>'
     printf '</div></body></html>\n'
-  } > "$html"
+  } | redact_stream > "$html"
 }
 if [ "$WANT_HTML" -eq 1 ]; then
   HTML="${RUN_DIR}/machunt_report_${TS}.html"
@@ -843,7 +973,7 @@ if [ "$WANT_JSON" -eq 1 ]; then
     ' "$FIND_FILE"
     printf '  ]\n'
     printf '}\n'
-  } > "$JSON"
+  } | redact_stream > "$JSON"
   log "  ${G}JSON summary written to:${N} $JSON"
   copy_to_desktop "$JSON" "JSON summary"
 fi
