@@ -1,25 +1,39 @@
 # MacHunt
 
+MacHunt is free and open source under the [MIT License](LICENSE). Anyone can download it from this public repository without a GitHub account.
+
 MacHunt helps you review what runs on your Mac, which apps have private access, and what changed since your last review. Run a local scan as your normal user and open the report in your browser. It starts with up to three findings, gives each a reason and a place to check it, and lists the sources it could read.
 
 **[Try the sample report](https://mobinert.github.io/machunt/demo/report.html)** · [Watch the one-minute walkthrough](https://mobinert.github.io/machunt/demo/walkthrough.mp4) · [Release downloads](https://github.com/mobinert/machunt/releases)
 
 The example uses two fictional snapshots. A helper keeps its startup entry and changes which program it opens. Select each scan in the report to compare the executable and publisher. Trying the example requires no installation or access to your Mac.
 
-## Try the native release candidate
+## Run the stable scanner
 
-MacHunt 3 is a Swift command-line tool for macOS 15 and later. The Homebrew formula builds it locally using Apple’s Command Line Tools. Install the tools with `xcode-select --install` if needed. With Homebrew already installed, run:
+[Download the standalone MacHunt 2.0.0 script](https://github.com/mobinert/machunt/releases/download/v2.0.0/machunt.sh). Open Terminal in the folder where you saved it and run the following command with the Bash included on your Mac.
 
 ```sh
-brew install mobinert/tap/machunt
-machunt check --open
+/bin/bash ./machunt.sh --html --no-desktop
 ```
 
-To build the tagged source directly, unpack the release source, enter its directory, and run:
+Open the generated HTML report in that folder. The [v2 release](https://github.com/mobinert/machunt/releases/tag/v2.0.0) documents this version.
+
+## Try the native release candidate
+
+The sample above shows **MacHunt 3.0 RC1**, which runs on macOS 15 and later. [Download its source archive directly from GitHub](https://github.com/mobinert/machunt/releases/download/v3.0.0-rc.1/machunt-3.0.0-rc.1.tar.gz) and double-click the archive to unpack it. Building requires Apple’s free Command Line Tools. If you need them, run `xcode-select --install` and finish the installation first.
+
+Run these commands in Terminal from the extracted folder.
 
 ```sh
 swift build -c release
 .build/release/machunt check --open
+```
+
+Homebrew users can install and run the same candidate with these commands.
+
+```sh
+brew install mobinert/tap/machunt
+machunt check --open
 ```
 
 An ordinary scan saves HTML, JSON and text together in a private folder in the current directory. Choose a new folder with `--output`. The scanner uses local reads and offline signature checks. When a source needs a permission you have not granted, its coverage entry explains the gap. You can use the rest of the report.
