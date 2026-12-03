@@ -3,6 +3,20 @@ import Foundation
 public enum Severity: String, Codable, CaseIterable {
     case info, low, medium, high, critical
     public var rank: Int { Self.allCases.firstIndex(of: self)! }
+
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        let word = try value.decode(String.self)
+        switch word {
+        case "med": self = .medium
+        case "crit": self = .critical
+        default:
+            guard let level = Self(rawValue:word) else {
+                throw DecodingError.dataCorruptedError(in:value,debugDescription:"Unknown severity.")
+            }
+            self = level
+        }
+    }
 }
 public enum Confidence: String, Codable { case low, medium, high }
 public enum Coverage: String, Codable { case complete, partial, unavailable }

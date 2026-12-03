@@ -69,7 +69,8 @@ func run(_ args: [String]) throws {
     if let candidate { try store.saveCandidate(candidate,comparedWith:parent) }
     let noun = visible.findings.count == 1 ? "finding" : "findings"
     print("\(visible.findings.count) \(noun). \(visible.modules.filter { $0.status == .complete }.count) of \(visible.modules.count) checks completed fully.")
-    if shared { print("The shareable report is ready in the chosen output folder.") }
+    if shared && output == nil { print(destination.lastPathComponent + "/report.html") }
+    else if shared { print("The shareable report is ready in the chosen output folder.") }
     else { print(destination.appendingPathComponent("report.html").path) }
     if candidate != nil && !shared { print("After reviewing this scan: machunt baseline accept --scan " + id) }
     if openReport && !NSWorkspace.shared.open(destination.appendingPathComponent("report.html")) {

@@ -160,6 +160,15 @@ final class AnalysisTests: XCTestCase {
         XCTAssertTrue(GuidedAnalysis.report(verified,baseline:accepted).findings.isEmpty)
     }
 
+    func testVersionedJSONAndLegacySeveritiesRoundTrip() throws {
+        for severity in [Severity.low,.medium,.high,.critical] {
+            var sample = GuidedAnalysis.demo()
+            sample.findings[0].severity = severity
+            let data = try ReportOutput.json(sample,host:"Example",privileged:false,reportFile:"report.txt")
+            XCTAssertEqual(try JSONDecoder().decode(ScanReport.self,from:data),sample)
+        }
+    }
+
     func testReportOutputRejectsOverwriteAndEscapesControlCharacters() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at:root) }
