@@ -1,160 +1,59 @@
-<div align="center">
+# MacHunt
 
-```
-███╗   ███╗ █████╗  ██████╗██╗  ██╗██╗   ██╗███╗   ██╗████████╗
-████╗ ████║██╔══██╗██╔════╝██║  ██║██║   ██║████╗  ██║╚══██╔══╝
-██╔████╔██║███████║██║     ███████║██║   ██║██╔██╗ ██║   ██║
-██║╚██╔╝██║██╔══██║██║     ██╔══██║██║   ██║██║╚██╗██║   ██║
-██║ ╚═╝ ██║██║  ██║╚██████╗██║  ██║╚██████╔╝██║ ╚████║   ██║
-╚═╝     ╚═╝╚═╝  ╚═╝ ╚═════╝╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═══╝   ╚═╝
-```
+MacHunt helps you review what runs on your Mac, which apps have private access, and what changed since your last review. Run a local scan as your normal user and open the report in your browser. It starts with up to three findings, gives each a reason and a place to check it, and lists the sources it could read.
 
-### 🛡️ macOS Threat Hunting &amp; Compromise Assessment
+**[Try the sample report](https://mobinert.github.io/machunt/demo/report.html)** · [Watch the one-minute walkthrough](https://mobinert.github.io/machunt/demo/walkthrough.mp4) · [Release downloads](https://github.com/mobinert/machunt/releases)
 
-**A read-only scanner that hunts where macOS malware actually hides — and never touches a thing.**
+The example uses two fictional snapshots. A helper keeps its startup entry and changes which program it opens. Select each scan in the report to compare the executable and publisher. Trying the example requires no installation or access to your Mac.
 
-[![Release](https://img.shields.io/github/v/release/mobinert/machunt?style=flat-square&color=ff4444)](https://github.com/mobinert/machunt/releases/latest)
-[![Website](https://img.shields.io/badge/Website-mobinert.github.io%2Fmachunt-8b5cf6.svg?style=flat-square)](https://mobinert.github.io/machunt/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/macOS-12%E2%80%9315-000000.svg?style=flat-square&logo=apple)](#)
-[![Shell](https://img.shields.io/badge/Pure_Bash-no_dependencies-4EAA25.svg?style=flat-square&logo=gnubash&logoColor=white)](#)
-[![Read Only](https://img.shields.io/badge/Mode-100%25_read--only-0ea5e9.svg?style=flat-square)](#-safety-first)
-[![Maintainer](https://img.shields.io/badge/by-Mobin_Erteghaie-8b5cf6.svg?style=flat-square)](https://github.com/mobinert)
+## Try the native release candidate
 
-<br/>
+MacHunt 3 is a Swift command-line tool for macOS 15 and later. The Homebrew formula builds it locally using Apple’s Command Line Tools. Install the tools with `xcode-select --install` if needed. With Homebrew already installed, run:
 
-<img src="assets/demo.gif" width="720" alt="machunt scanning a Mac read-only"/>
-
-</div>
-
----
-
-## ⚡ Quick start
-
-```bash
-git clone https://github.com/mobinert/machunt.git
-cd machunt
-chmod +x machunt.sh
-
-./machunt.sh          # user-level scan
-sudo ./machunt.sh     # full scan — system daemons, all ports, TCC
-./machunt.sh --html   # also emit a designed HTML report (open in any browser)
-./machunt.sh --json   # also emit a machine-readable summary
-./machunt.sh --deep   # add slower checks (unified-log triage of the last 12h)
+```sh
+brew install mobinert/tap/machunt
+machunt check --open
 ```
 
-The timestamped report is saved **in the directory you run the tool from**, and a copy is placed on your **Desktop** (disable with `--no-desktop`). Add `--html` for a self-contained visual report, or `--json` for a `machunt_summary_*.json`, alongside it. Every run also prints a **0–100 security-posture score** with a letter grade.
+To build the tagged source directly, unpack the release source, enter its directory, and run:
 
----
-
-## 🎯 Why machunt?
-
-Antivirus looks for *known* files. **machunt looks for the techniques** — the launch agents, signature anomalies, rogue DNS, and privacy grants that real macOS implants rely on. It assumes nothing, verifies the code signature of every persistence target, and tells you **exactly what to look at** without ever deleting, quarantining, or "fixing" anything behind your back.
-
-> **A `[FLAG]` means *"look at this"*, not *"this is malware."*** You stay in control of every decision.
-
----
-
-## 🔍 What it scans
-
-| # | Module | What it catches |
-|---|--------|-----------------|
-| 1 | **Security posture** | SIP, FileVault, Firewall, Gatekeeper, Remote Login, Screen Sharing |
-| 2 | **LaunchAgents / Daemons** | Every persistence plist — with **code-signature verification** of its target |
-| 3 | **Login items &amp; background tasks** | `sfltool` background items, login-item helpers |
-| 4 | **Cron · periodic · at · hooks · emond** | Classic & legacy scheduled-execution backdoors |
-| 5 | **Configuration profiles** | MDM / stalkerware forced proxies, certs, locked settings |
-| 6 | **Kernel &amp; system extensions** | Non-Apple kexts and active system extensions |
-| 7 | **Running processes** | Live binaries that are unsigned or run from temp/shared dirs |
-| 8 | **Network** | Listening ports + established outbound — *who is your Mac talking to?* |
-| 9 | **DNS · hosts · proxy** | Traffic-hijacking redirects and silent interception |
-| 10 | **Browser extensions** | Safari + Chromium adware / hijackers |
-| 11 | **SUID / SGID binaries** | Privilege-escalation backdoors in writable paths |
-| 12 | **Recently modified files** | Changes in persistence/config dirs (last 7 days) |
-| 13 | **Shell &amp; environment** | Download-and-execute / reverse-shell lines in `*.rc` files |
-| 14 | **Known-malware IOCs** | Documented bad paths + "masquerades-as-Apple" heuristic |
-| 15 | **Privacy permissions (TCC)** 🆕 | Which apps hold **camera / mic / screen / full-disk** — the top spyware tell |
-| 16 | **Quarantine / downloads** 🆕 | Recently downloaded executables and *where they came from* |
-| 17 | **Baseline diff** | Fingerprints persistence and **alerts on anything new** between runs |
-| 18 | **Local accounts &amp; sudo** 🆕 | Admin/hidden users + passwordless-sudo (`/etc/sudoers.d`) backdoors |
-| 19 | **SSH trust** 🆕 | Planted keys in `authorized_keys` = silent persistent remote access |
-| 20 | **Network neighborhood** | Default gateway, ARP table &amp; duplicate-MAC **MITM / ARP-spoof** check |
-| 21 | **XProtect &amp; update freshness** 🆕 | XProtect / Remediator versions + whether **auto security-data updates** were silently disabled |
-| 22 | **DYLD injection &amp; env persistence** 🆕 | `DYLD_INSERT_LIBRARIES` in launchd items + the legacy `~/.MacOSX/environment.plist` |
-| 23 | **Trusted root certificates** 🆕 | User/admin-added root CAs — the classic **HTTPS interception** backdoor |
-| 24 | **Unified-log triage** 🆕 `--deep` | Last-12h process spawns from temp dirs, `osascript`→shell, pipe-to-shell downloads |
-
-Run `./machunt.sh --help` for all options.
-
----
-
-## 🧪 The signature model (the core idea)
-
-For every auto-run binary, machunt classifies the code signature:
-
-| Verdict | Meaning |
-|---------|---------|
-| 🟢 `Apple-signed` | Shipped by Apple — expected |
-| 🔵 `Developer ID` | A real vendor — *confirm it's one you installed* |
-| 🟡 `Developer ID, NOT notarized` | Signed, but Apple never malware-scanned it — extra scrutiny |
-| 🔴 `ad-hoc` / `unsigned` / `invalid` | **Common in malware — investigate** |
-
-Persistence targets signed with a Developer ID are additionally checked for **notarization** (`spctl`) — Apple's malware scan. A real vendor's tool is almost always notarized; an un-notarized one is worth a second look.
-
----
-
-## 📊 Security-posture score
-
-Every run ends with a **0–100 score** and a letter grade, so you can track a machine over time at a glance. It starts at 100 and deducts per finding by severity:
-
-```
-score = 100 − (critical×30 + high×12 + medium×4 + low×1)      # floored at 0
+```sh
+swift build -c release
+.build/release/machunt check --open
 ```
 
-| Severity | Examples |
-|----------|----------|
-| ⛔ **Critical** | SIP or Gatekeeper disabled, a hidden admin user, passwordless-sudo drop-in, a LoginHook, a known-bad IOC path |
-| 🚩 **High** | Unsigned/ad-hoc auto-run binary, a DYLD-injecting launch item, an unexpected trusted root CA |
-| ❓ **Medium** | Firewall off, an un-notarized Developer-ID persistence target, SSH enabled |
+An ordinary scan saves HTML, JSON and text together in a private folder in the current directory. Choose a new folder with `--output`. The scanner uses local reads and offline signature checks. When a source needs a permission you have not granted, its coverage entry explains the gap. You can use the rest of the report.
 
-The same breakdown is written to the `--html` and `--json` outputs. **A high score is reassuring, not a clean bill of health** — always skim the flagged items yourself.
+| Task | Command |
+| --- | --- |
+| Explore the fictional example offline | `machunt demo --open` |
+| Run the standard checks | `machunt check --open` |
+| Include recent system-log checks | `machunt check --deep --open` |
+| Accept a scan after reviewing it | `machunt baseline accept --scan ID` |
+| Preview a report for sharing | `machunt check --redact --open` |
+| Select a new output folder | `machunt check --output my-scan` |
 
-## 🛟 Safety first
+## Read the findings
 
-- **Read-only by design.** No `rm`, no `kill`, no quarantine, no config changes — ever.
-- **No dependencies.** Pure `bash` + tools already on macOS. Nothing is installed.
-- **Nothing leaves your Mac.** No network calls, no telemetry. The report is yours alone.
-- `.gitignore` keeps your own scan reports and baseline **out of git** by default.
+Start with the first finding, read why it was raised, and use the suggested setting or source to verify it. Expand the remaining findings or individual checks for more evidence. An unexpected item can have an ordinary explanation, such as a recent app update. Coverage records complete, partial, and unavailable reads independently of severity.
 
----
+The first scan inventories the current Mac. After you review it, copy the acceptance command printed by the scanner. Later scans compare the target, verified signing team, and available file hash of saved startup entries. A receipt identifies a package that claims a path. It cannot prove which process last wrote the file. App entitlements describe declared capabilities; the privacy-permissions check separately reports readable macOS grants.
 
-## 📋 Reading the results
+The native engine has 28 modules. They cover defenses and updates, automatic startup, scheduled tasks, profiles, system and browser extensions, processes, network settings and connections, file permissions and recent changes, shell startup, known indicators, privacy grants, downloaded apps, baseline comparisons, accounts, SSH trust, local network neighbors, startup environment, trusted certificates, recent system events, installer receipts, privileged helpers, app entitlements and browser companion programs.
 
-After a scan, work through the flags top-to-bottom. Most flags on a healthy Mac are benign (your VPN, a Developer-ID utility, your own SSH). For anything unfamiliar:
+## Privacy and local state
 
-```bash
-shasum -a 256 /path/to/suspicious/binary    # then look the hash up on VirusTotal
-```
+Detailed reports can include local paths, identifiers and system configuration. The shareable export uses a fixed list of module names, coverage states, severities and confidence levels. It omits observation values, raw evidence and identifying text. Open the preview before sharing it. Scanning sends no reports to a server.
 
-### Recommended companions
-- **[Objective-See](https://objective-see.org)** — KnockKnock (persistence), **LuLu** (outbound firewall), BlockBlock (live alerts). The gold standard, free.
-- **Malwarebytes for Mac** — quick known-adware cleanup.
+Reviewed comparison fields are kept privately under `~/Library/Application Support/MacHunt`. Use `MACHUNT_STATE_DIR` to select a separate store for a disposable test or a different scan context. A scan saves a candidate, and explicit acceptance updates the baseline. A failed or stale scan cannot replace a newer accepted baseline.
 
----
+## Compatibility and testing
 
-## 🗺️ Roadmap
+The native CLI accepts `--html`, `--json`, `--deep`, `--redact` and `--no-desktop`. It always writes the three formats together. The JSON includes the legacy summary fields and versioned evidence. The original [v2 standalone Bash scanner](https://github.com/mobinert/machunt/releases/tag/v2.0.0) remains available for older Macs or installations without build tools. Its path-only baseline does not contain the identity evidence needed for a v3 comparison. Start with a fresh native scan.
 
-- [x] `--json` machine-readable output
-- [x] Wi-Fi / ARP anomaly check
-- [x] HTML report with severity grouping (`--html`)
-- [x] Security-posture score + letter grade
-- [x] Unified-log triage for suspicious spawns (`--deep`)
-- [x] Notarization (`spctl`) check per persistence binary
-- [x] XProtect / update-freshness, DYLD-injection &amp; trusted-cert checks
-- [ ] `--baseline-accept` flag to update the baseline in one step
-- [ ] Optional signed JSON export for fleet/SIEM ingestion
+Run the XCTest suite with `swift test` on a Mac with full Xcode installed. The public workflow runs synthetic collector cases and a release-binary smoke scan on Intel and Apple Silicon. Check the individual job for the OS version and test results. [Mac test runs](https://github.com/mobinert/machunt/actions/workflows/native.yml)
 
----
+If you try the sample for the first time, [share your experience](https://github.com/mobinert/machunt/issues/new?template=first-use.yml). Use only the fictional example in public feedback.
 
 ## 🔗 More tools by the author
 

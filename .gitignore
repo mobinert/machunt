@@ -16,3 +16,8 @@ machunt_summary_*.json
 *~
 .idea/
 .vscode/
+
+# SwiftPM and private local scans
+.build/
+.swiftpm/
+machunt-scan-*/
