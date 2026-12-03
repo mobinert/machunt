@@ -23,7 +23,6 @@
 
 <br/>
 
-<img src="assets/demo.gif" width="720" alt="machunt scanning a Mac read-only"/>
 
 </div>
 
