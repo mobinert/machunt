@@ -1,0 +1,45 @@
+name: First-use feedback
+description: Share how the sample report worked for you.
+title: "First look at the MacHunt report"
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please open the example report on the project website before reading other responses.
+        Spend up to two minutes exploring it without help. Use the fictional example only.
+        Your answers will be public. Please leave out names, screenshots of your Mac, and personal data.
+  - type: input
+    id: duration
+    attributes:
+      label: How long did you spend on the example?
+    validations:
+      required: true
+  - type: textarea
+    id: understanding
+    attributes:
+      label: In your own words, what happened and why would it matter?
+    validations:
+      required: true
+  - type: textarea
+    id: next
+    attributes:
+      label: Where would you go on the Mac to check it?
+    validations:
+      required: true
+  - type: textarea
+    id: experience
+    attributes:
+      label: Did anyone help? Was anything confusing?
+    validations:
+      required: true
+  - type: dropdown
+    id: audience
+    attributes:
+      label: Which best describes your experience?
+      options:
+        - I use a Mac for everyday work or personal tasks
+        - I work in Mac administration or security
+        - Something else
+    validations:
+      required: true

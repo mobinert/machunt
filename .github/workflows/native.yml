@@ -1,0 +1,40 @@
+name: Native scanner
+on:
+  pull_request:
+  push:
+    branches: [main, release/machunt-3]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record environment
+        run: sw_vers && uname -m && swift --version
+      - name: Run collector and report tests
+        run: swift test
+      - name: Exercise release executable
+        shell: bash
+        run: |
+          set -eu
+          swift build -c release
+          bin="$(swift build -c release --show-bin-path)/machunt"
+          "$bin" --version
+          "$bin" demo --output "$RUNNER_TEMP/machunt-demo"
+          cmp "$RUNNER_TEMP/machunt-demo/report.html" docs/demo/report.html
+          "$bin" check --redact --output "$RUNNER_TEMP/machunt-live"
+          python3 - "$RUNNER_TEMP/machunt-demo" "$RUNNER_TEMP/machunt-live" <<'PY'
+          import json, pathlib, sys
+          demo, live = [json.loads((pathlib.Path(p) / "report.json").read_text()) for p in sys.argv[1:]]
+          assert demo["isSample"] and len(demo["findings"]) == 1
+          assert len(live["modules"]) == len({m["module"] for m in live["modules"]}) == 28
+          assert live["isShared"] and live["host"] == "[redacted]"
+          PY
