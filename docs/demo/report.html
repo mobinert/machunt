@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="light"><title>MacHunt · Sample report</title><style>:root{color-scheme:light;--ink:#1d2d27;--sub:#4f6159;--line:#c9d0c5;--green:#1a513f;--paper:#f4f5ef;--serif:Georgia,'Times New Roman',serif;--mono:ui-monospace,'SFMono-Regular',Menlo,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 'DM Sans','Helvetica Neue',Arial,sans-serif}
+.wrap{max-width:960px;margin:auto;padding-inline:clamp(18px,5vw,64px)}header{background:#15392e;color:#fff}.bar{display:flex;align-items:center;justify-content:space-between;min-height:60px;gap:12px}
+.brand{font-size:21px;letter-spacing:-.05em;display:inline-flex;align-items:center;gap:10px}.mark{width:20px;height:20px;border:2px solid #b2e0b8;border-radius:50%;display:inline-block;position:relative}
+.mark:before{content:'';position:absolute;inset:4px;border:1px solid #b2e0b8;border-radius:50%}.mark:after{content:'';position:absolute;bottom:-4px;right:-4px;background:#b2e0b8;width:8px;height:2px;transform:rotate(45deg)}
+nav{display:flex;gap:18px;font-size:.87rem}nav a{color:#e5f1df;text-underline-offset:4px}a{color:var(--green)}a:focus-visible,summary:focus-visible,.compare input:focus-visible+label{outline:3px solid #936413;outline-offset:4px}
+.skip{position:absolute;left:-200vw;top:0;background:white;padding:10px;z-index:2}.skip:focus{left:0}
+.intro{padding:clamp(34px,6vw,64px) 0 22px}.meta,.tags,.source,.status,legend{font-size:.78rem}.meta,.tags{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.meta{font-family:var(--mono);color:var(--sub)}.meta span:first-child{font-weight:bold;color:var(--green)}
+h1,h2{font-family:var(--serif);font-weight:normal;letter-spacing:-.04em;line-height:1.1}h1{font-size:clamp(2.5rem,6vw,4rem);max-width:18ch;margin:.28em 0 .24em}
+h2{font-size:clamp(1.6rem,3.8vw,2.3rem);margin:.5em 0}.totals{margin:0;font-weight:600}.totals span{color:#87978d;margin:0 .3em}.notice,.source,.tags{color:var(--sub)}.notice{font-size:.88rem;margin:.7em 0 0}
+.card{border:1px solid var(--line);background:#fffef9;border-radius:14px;margin:0 0 16px;padding:clamp(18px,3.7vw,34px)}.severity,.status{display:inline-block;font-weight:700}.severity{border-radius:3px;padding:3px 8px}
+.high,.critical{background:#f8d9ca;color:#782f14}.medium{background:#f9eac0;color:#674d0b}.low,.info{background:#e1ebe2;color:#34513c}
+.explanation,.verify p{margin:0;max-width:70ch;overflow-wrap:anywhere}.explanation{color:#394a40}.verify{margin:18px 0 0;border-left:3px solid #33835c;padding:2px 0 2px 13px}.verify strong{color:var(--green)}
+.evidence{margin-top:16px}.source{font-family:var(--mono);margin-top:14px;overflow-wrap:anywhere}.compare{background:#edf1e9;padding:10px 16px 14px;margin:20px 0 0;border:1px solid #b9c6b7;border-radius:7px;min-width:0}
+legend{padding:0 6px;font-weight:700}.compare input{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.compare label{display:inline-block;background:#fffef9;border:1px solid #9baaa0;border-radius:4px;padding:4px 9px;margin:2px 4px 8px 0;cursor:pointer;font-weight:600;font-size:.8rem}
+.compare input:checked+label{background:var(--green);border-color:var(--green);color:white}.panel{display:none}.before-choice:checked~.before,.after-choice:checked~.after{display:block}
+dl{display:grid;grid-template-columns:minmax(110px,1fr) minmax(0,3fr);gap:4px 14px;margin:9px 0 1px;font-size:.88rem}dt{color:var(--sub);overflow-wrap:anywhere}dd{margin:0;overflow-wrap:anywhere}code{font-family:var(--mono);font-size:.9em;white-space:pre-wrap}
+summary{cursor:pointer;font-weight:650;overflow-wrap:anywhere}.more>summary{padding:12px 0}.empty{padding:18px;border-left:3px solid var(--green);background:#e6ede1}
+#coverage{margin-top:42px;padding-bottom:34px}#coverage>p{color:var(--sub);margin:.4em 0 1.2em}.module{border-top:1px solid var(--line);padding:12px 1px}.module summary>span:first-child{margin-right:12px}
+.status{float:right;color:var(--sub);border-radius:4px;padding:2px 6px}.complete{color:#24523b;background:#e2eddf}.partial,.unavailable{background:#f4e6c7;color:#674b19}.body{padding:0 12px;overflow-wrap:anywhere}.records{padding-left:18px}.records li{margin:.7em 0}
+footer{border-top:1px solid var(--line);padding-top:16px;padding-bottom:22px;color:var(--sub);font-size:.8rem}
+@media(max-width:520px){.bar{min-height:54px}nav{gap:10px}.meta{gap:6px}dl{grid-template-columns:1fr;gap:0}dd+dt{margin-top:5px}.status{float:none}.totals{font-size:.92rem}}
+@media print{header{color:#111;background:white}nav,.skip,.compare input,.compare label{display:none}.card{break-inside:avoid}.compare .panel{display:block}.panel.before:before{content:'Previous scan'}.panel.after:before{content:'Current scan'}.source{font-size:9pt}}</style></head>
+<body><a class="skip" href="#main">Skip to findings</a><header><div class="wrap bar">
+<b class="brand"><i class="mark" aria-hidden="true"></i> MacHunt</b><nav aria-label="Report"><a href="#main">Findings</a><a href="#coverage">Scan coverage</a></nav></div></header>
+<main id="main" class="wrap"><section class="intro"><div class="meta"><span>Sample report</span><span>2026-11-02T10:00:00Z</span></div>
+<h1>What needs your attention?</h1><p class="totals">1 finding <span aria-hidden="true"> / </span> <a href="#coverage">3 of 4 checks complete</a></p><p class="notice">This example uses fictional software and two sample scans.</p></section>
+<section class="findings" aria-label="Prioritized findings"><article id="finding-0" class="card">
+<div class="tags"><span class="severity high">High priority</span>
+<span>Login helpers</span></div><h2>A login helper now opens a different program</h2><p class="explanation">Photo Shelf Helper kept its startup entry, but its program changed. The verified publisher changed too.</p>
+<fieldset class="compare"><legend>Compare this item</legend>
+<input type="radio" name="snapshot-0" id="snapshot-0-before" class="before-choice">
+<label for="snapshot-0-before">Previous scan</label>
+<input type="radio" name="snapshot-0" id="snapshot-0-after" class="after-choice" checked>
+<label for="snapshot-0-after">Current scan</label>
+<div class="panel before"><dl><dt>Program started</dt><dd><code>/Applications/Photo Shelf.app/Contents/MacOS/PhotoShelf</code></dd>
+<dt>Publisher team ID</dt><dd><code>DEMO-SHELF</code></dd></dl></div><div class="panel after"><dl><dt>Program started</dt><dd><code>/Applications/Photo Import.app/Contents/MacOS/PhotoImport</code></dd>
+<dt>Publisher team ID</dt><dd><code>DEMO-IMPORT</code></dd></dl></div>
+</fieldset><div class="verify"><strong>How to check</strong><p>Open System Settings → General → Login Items &amp; Extensions. Find the helper and check whether you recognize the app and publisher.</p></div><details class="evidence"><summary>View evidence</summary><dl><dt>newHash</dt><dd><code>bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</code></dd><dt>newSigning</dt><dd><code>developerID</code></dd><dt>oldHash</dt><dd><code>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</code></dd><dt>oldSigning</dt><dd><code>developerID</code></dd><dt>receipt</dt><dd><code>org.example.photo-import</code></dd><dt>source</dt><dd><code>/Library/LaunchAgents/org.example.photo-helper.plist</code></dd></dl></details>
+<div class="source">launch-items.changed:/Library/LaunchAgents/org.example.photo-helper.plist · High confidence</div></article></section>
+<section id="coverage"><h2>Scan coverage</h2>
+<p>3 of 4 checks complete. Expand a check to see what it observed or why a source was unavailable.</p>
+<details class="module" id="module-0"><summary><span>Login helpers</span>
+<span class="status complete">Complete</span></summary>
+<div class="body"><p class="source">1 observation</p><ul class="records"><li><strong>Photo Shelf Helper</strong>
+<dl><dt>hash</dt><dd><code>bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</code></dd><dt>signing</dt><dd><code>developerID</code></dd><dt>target</dt><dd><code>/Applications/Photo Import.app/Contents/MacOS/PhotoImport</code></dd><dt>team</dt><dd><code>DEMO-IMPORT</code></dd></dl></li></ul></div></details><details class="module" id="module-1"><summary><span>Installer receipts</span>
+<span class="status complete">Complete</span></summary>
+<div class="body"><p class="source">1 observation</p><ul class="records"><li><strong>Package receipt</strong>
+<dl><dt>receipt</dt><dd><code>org.example.photo-import</code></dd><dt>target</dt><dd><code>/Applications/Photo Import.app/Contents/MacOS/PhotoImport</code></dd></dl></li></ul></div></details><details class="module" id="module-2"><summary><span>Changes since your review</span>
+<span class="status complete">Complete</span></summary>
+<div class="body"><p>Compared with the accepted scan from 2026-11-01T10:00:00Z.</p><p class="source">0 observations</p><p>No observations recorded.</p></div></details><details class="module" id="module-3"><summary><span>Privacy permissions</span>
+<span class="status unavailable">Unavailable</span></summary>
+<div class="body"><p>Permission was unavailable in this sample.</p><p class="source">0 observations</p><p>No observations recorded.</p></div></details></section></main>
+<footer class="wrap">MacHunt · Sample report</footer></body></html>

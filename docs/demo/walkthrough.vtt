@@ -1,0 +1,22 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:06.000
+Open the sample report to see an example based on two fictional scans.
+
+00:00:06.000 --> 00:00:14.000
+Photo Shelf Helper kept its startup entry. The program it opens changed.
+
+00:00:14.000 --> 00:00:22.000
+Select Previous scan. Photo Shelf started the helper under the DEMO-SHELF signing team.
+
+00:00:22.000 --> 00:00:30.000
+Select Current scan. It now starts Photo Import, signed by a different team.
+
+00:00:30.000 --> 00:00:40.000
+Open the evidence to inspect the installer receipt, source path, and signing details.
+
+00:00:40.000 --> 00:00:49.000
+How to check gives you a place to look: Login Items & Extensions in System Settings.
+
+00:00:49.000 --> 00:01:00.000
+Scan coverage tells you which sources were available. This example could not read privacy permissions.
