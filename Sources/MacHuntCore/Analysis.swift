@@ -27,9 +27,9 @@ public enum GuidedAnalysis {
         var modules = current.modules
         var findings: [Finding] = []
         let receipts = current.modules.first { $0.module == "receipts" }?.observations ?? []
-        let receiptsByTarget = Dictionary(receipts.compactMap { item -> (String,String)? in
-            guard let target = item.fields["target"], let receipt = item.fields["receipt"], !receipt.isEmpty else { return nil }
-            return (target, receipt)
+        let receiptsByTarget = Dictionary(receipts.compactMap { item -> (String,Observation)? in
+            guard let target = item.fields["target"] else { return nil }
+            return (target, item)
         }, uniquingKeysWith: { first, _ in first })
         let previous = baseline?.modules ?? []
         for module in current.modules {
@@ -56,7 +56,12 @@ public enum GuidedAnalysis {
                     } else if let level = finding?.severity, item.severity.rank > level.rank { finding?.severity = item.severity }
                 }
                 if var f = finding {
-                    if let target = item.fields["target"], let receipt = receiptsByTarget[target] { f.evidence["receipt"] = receipt }
+                    if let target = item.fields["target"], let receipt = receiptsByTarget[target] {
+                        if let claim = receipt.fields["receipt"] { f.evidence["receipt"] = claim }
+                        else if receipt.fields["receiptStatus"] == "unclaimed" {
+                            f.evidence["receipt"] = "No installer package claimed this file."
+                        }
+                    }
                     f.evidence["source"] = item.id
                     findings.append(f)
                 }
@@ -103,7 +108,7 @@ public enum GuidedAnalysis {
             reason = new.label + " changed which capabilities it declares. A declaration alone does not grant access to private data."
             next = "Open System Settings → Privacy & Security to review the permissions you have actually granted."
             level = .medium
-        } else if differences == ["hash"] && evidence["oldTeam"]?.isEmpty == false && evidence["oldTeam"] == evidence["newTeam"] {
+        } else if differences == ["hash"] && new.fields["signing"] == "developerID" && evidence["oldTeam"]?.isEmpty == false && evidence["oldTeam"] == evidence["newTeam"] {
             title = "A file changed under the same verified publisher"
             reason = new.label + " has new contents and the same signing team. This is consistent with an ordinary update."
             next = "Compare the change with the app’s update history."

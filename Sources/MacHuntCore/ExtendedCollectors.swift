@@ -44,7 +44,7 @@ public enum ExtendedCollectors {
     static func names(_ host: Host, _ dir: String, _ result: inout Record) -> [String] {
         if let names = host.list(dir) {
             result.success()
-            return names.filter { !$0.contains("/") && $0 != "." && $0 != ".." }.sorted()
+            return names.filter { !$0.isEmpty && !$0.contains("/") && $0 != "." && $0 != ".." }.sorted()
         }
         if !host.exists(dir), ClassicCollectors.knownAbsent(dir, host) { result.success() }
         else { result.missing("One or more inventory directories could not be read.") }
@@ -201,11 +201,27 @@ public enum ExtendedCollectors {
     static func neighbors(_ host: Host) -> CollectionResult {
         var result = Record("network-neighbors", "Local network neighbors")
         let route = host.run("/sbin/route", ["-n", "get", "default"])
-        if route.code == 0,
-           let gateway = route.output.components(separatedBy: .newlines).map({ $0.split(whereSeparator: \.isWhitespace) }).first(where: { $0.count == 2 && $0[0] == "gateway:" }) {
+        let routeRows = route.output.components(separatedBy: .newlines).map { $0.split(whereSeparator: \.isWhitespace) }
+        let adapter = routeRows.first { $0.count == 2 && $0[0] == "interface:" }.map { String($0[1]) }
+        let gateway = routeRows.first { $0.count == 2 && $0[0] == "gateway:" }.map { String($0[1]) }
+        if route.code == 0, gateway != nil || adapter != nil {
             result.success()
-            result.observations.append(Observation("gateway", "Default gateway", fields: ["address": String(gateway[1])]))
-        } else { result.missing("A default IPv4 gateway could not be verified.") }
+            var fields = [String:String]()
+            fields["address"] = gateway
+            fields["interface"] = adapter
+            result.observations.append(Observation("gateway", "Default network route", fields: fields))
+            if let adapter, adapter.range(of: #"^en[0-9]+$"#, options: .regularExpression) != nil {
+                let reply = host.run("/usr/sbin/ipconfig", ["getsummary", adapter])
+                if reply.code == 0, let row = reply.output.components(separatedBy: .newlines).first(where: {
+                    $0.trimmingCharacters(in: .whitespaces).hasPrefix("SSID : ")
+                }), let colon = row.firstIndex(of: ":") {
+                    let ssid = String(row[row.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+                    if !ssid.isEmpty && ssid != "<redacted>" {
+                        result.observations.append(Observation("wifi", "Wi-Fi network for the default route", fields: ["network": ssid]))
+                    }
+                }
+            }
+        } else { result.missing("A default IPv4 route could not be verified.") }
         let arp = host.run("/usr/sbin/arp", ["-an"])
         guard arp.code == 0 else { result.missing("The IPv4 neighbor table could not be read."); return result.finish() }
         result.success()

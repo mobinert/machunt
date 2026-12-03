@@ -10,8 +10,8 @@ final class ExtendedCollectorTests: XCTestCase {
     }
     func plistText(_ obj: [String: Any]) -> String { String(decoding: xml(obj), as: UTF8.self) }
     func local(files: [String: Data] = [:], dirs: [String: [String]] = [:],
-               run: @escaping (String, [String]) -> CommandResult = { _, _ in CommandResult(1, "") }) -> Host {
-        Host(home: home, isRoot: true, run: run, read: { files[$0] },
+               run: @escaping (String, [String]) -> CommandResult = { _, _ in CommandResult(1, "") }) -> MacHuntCore.Host {
+        MacHuntCore.Host(home: home, isRoot: true, run: run, read: { files[$0] },
              list: { dirs[$0] ?? [] }, exists: { files[$0] != nil || dirs[$0] != nil },
              signature: { _ in SigningInfo("developerID", team: "SAMPLE") })
     }
@@ -57,7 +57,7 @@ final class ExtendedCollectorTests: XCTestCase {
             XCTAssertEqual(r.observations.first(where: { $0.id == "user:tester" })?.severity, hidden ? .medium : .info)
             XCTAssertEqual(r.observations.first { $0.id.hasSuffix("/local") }?.severity, .info)
         }
-        var denied = Host(); denied.isRoot = false
+        var denied = MacHuntCore.Host(); denied.isRoot = false
         XCTAssertEqual(E.accounts(denied).status, .unavailable)
         XCTAssertNotEqual(E.accounts(local { _, _ in CommandResult(0, "malformed") }).status, .complete)
     }
@@ -74,7 +74,7 @@ final class ExtendedCollectorTests: XCTestCase {
         XCTAssertFalse(encoded.contains(blob)); XCTAssertFalse(encoded.contains("private.fixture"))
         let malformed = E.ssh(local(files: [path: Data("unrecognized".utf8)], dirs: [dir: ["authorized_keys"]]))
         XCTAssertEqual(malformed.status, .partial); XCTAssertTrue(malformed.observations.isEmpty)
-        XCTAssertEqual(E.ssh(Host()).status, .unavailable)
+        XCTAssertEqual(E.ssh(MacHuntCore.Host()).status, .unavailable)
     }
 
     func testNeighborsDeduplicateByInterfaceAndAddress() {
@@ -86,8 +86,11 @@ final class ExtendedCollectorTests: XCTestCase {
         }
         XCTAssertEqual(neighbors(row).observations.filter { $0.severity != .info }.count, 0)
         XCTAssertEqual(neighbors(row.replacingOccurrences(of: "192.0.2.1", with: "192.0.2.2")).observations.filter { $0.severity == .low }.count, 1)
+        let tunnel = E.neighbors(local { cmd, _ in CommandResult(0, cmd.contains("route") ? "interface: utun2" : "") })
+        XCTAssertEqual(tunnel.status, .complete)
+        XCTAssertEqual(tunnel.observations.first?.fields["interface"], "utun2")
         XCTAssertEqual(neighbors("malformed").status, .partial)
-        XCTAssertEqual(E.neighbors(Host()).status, .unavailable)
+        XCTAssertEqual(E.neighbors(MacHuntCore.Host()).status, .unavailable)
     }
 
     func testXProtectDistinguishesExplicitOffFromUnset() {
@@ -99,7 +102,7 @@ final class ExtendedCollectorTests: XCTestCase {
             XCTAssertEqual(r.status, value == "unset" ? .partial : .complete)
             XCTAssertEqual(r.observations.filter { $0.severity == .medium }.count, value == "0" ? 2 : 0)
         }
-        XCTAssertEqual(E.xprotect(Host()).status, .unavailable)
+        XCTAssertEqual(E.xprotect(MacHuntCore.Host()).status, .unavailable)
     }
 
     func testEnvironmentInspectsKeysWithoutExportingValues() throws {
@@ -123,7 +126,7 @@ final class ExtendedCollectorTests: XCTestCase {
         XCTAssertEqual(r.observations.count, 1); XCTAssertEqual(r.observations.first?.fields["scope"], "user")
         XCTAssertTrue(r.observations.first?.explanation.contains("custom trust rule") == true)
         XCTAssertEqual(E.trust(local { _, _ in CommandResult(0, "unexpected") }).status, .unavailable)
-        XCTAssertEqual(E.trust(Host()).status, .unavailable)
+        XCTAssertEqual(E.trust(MacHuntCore.Host()).status, .unavailable)
     }
 
     func testLogIsOptionalAndNeverCopiesLogContents() throws {
@@ -134,7 +137,7 @@ final class ExtendedCollectorTests: XCTestCase {
         let r = E.logs(local { _, _ in CommandResult(0, row) }, deep: true)
         XCTAssertEqual(r.observations.first?.fields["count"], "1")
         XCTAssertFalse(String(decoding: try JSONEncoder().encode(r), as: UTF8.self).contains("private.fixture"))
-        XCTAssertEqual(E.logs(Host(), deep: true).status, .unavailable)
+        XCTAssertEqual(E.logs(MacHuntCore.Host(), deep: true).status, .unavailable)
         XCTAssertEqual(E.logs(local { _, _ in CommandResult(0,"invalid") }, deep: true).status, .partial)
     }
 
@@ -165,7 +168,7 @@ final class ExtendedCollectorTests: XCTestCase {
         }
         let malformed = local(dirs: [E.helperDirectory: ["x"]]) { _, _ in CommandResult(0,"unknown") }
         XCTAssertEqual(E.helpers(malformed).status, .partial)
-        XCTAssertEqual(E.helpers(Host()).status, .unavailable)
+        XCTAssertEqual(E.helpers(MacHuntCore.Host()).status, .unavailable)
     }
 
     func testEntitlementsDeclaredKeysNeverImplyPrivacyGrants() {
@@ -194,7 +197,25 @@ final class ExtendedCollectorTests: XCTestCase {
             XCTAssertEqual(E.nativeHosts(host).status, .partial)
         }
         XCTAssertTrue(E.nativeHosts(local()).observations.isEmpty)
-        XCTAssertEqual(E.nativeHosts(Host()).status, .unavailable)
+        XCTAssertEqual(E.nativeHosts(MacHuntCore.Host()).status, .unavailable)
+    }
+
+    func testNativeHostSameCountMembershipChangeIsVisibleWithoutRawOrigins() throws {
+        let dir = home + "/Library/Application Support/Google/Chrome/NativeMessagingHosts"
+        func summary(_ allowed: [String]) throws -> Observation {
+            let manifest: [String:Any] = ["name":"org.example.helper","path":"/Applications/App/helper","type":"stdio","allowed_origins":allowed]
+            let host = local(files: [dir + "/sample.json":try JSONSerialization.data(withJSONObject: manifest)], dirs:[dir:["sample.json"]])
+            return try XCTUnwrap(E.nativeHosts(host).observations.first)
+        }
+        let a = "chrome-extension://sample-alpha/", b = "chrome-extension://sample-beta/", c = "chrome-extension://sample-gamma/"
+        let earlier = try summary([a,b])
+        let reordered = try summary([b,a,a])
+        let changed = try summary([a,c])
+        XCTAssertEqual(earlier.fields["origins"]?.count, 64)
+        XCTAssertEqual(earlier.fields["origins"], reordered.fields["origins"])
+        XCTAssertEqual(earlier.fields["extensions"], changed.fields["extensions"])
+        XCTAssertNotEqual(earlier.fields["origins"], changed.fields["origins"])
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(earlier), as: UTF8.self).contains("sample-alpha"))
     }
 
     func testExtendedCollectorIdentifiersAndBaselineMarker() {

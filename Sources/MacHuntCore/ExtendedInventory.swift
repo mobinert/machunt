@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 extension ExtendedCollectors {
     struct LaunchInventory {
@@ -30,6 +31,8 @@ extension ExtendedCollectors {
             result.observations.append(Observation(legacy, "Legacy environment file", severity: .low,
                 explanation: "A per-user environment file used by older macOS versions is present.",
                 guidance: "Check with your administrator whether older software left this file behind."))
+        } else if !ClassicCollectors.knownAbsent(legacy, host) {
+            result.missing("The legacy environment file could not be checked.")
         }
         for (path, dict) in items.items {
             guard let value = dict["EnvironmentVariables"] else { continue }
@@ -211,15 +214,22 @@ extension ExtendedCollectors {
                     guard let data = host.read(path), let manifest = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                           let id = manifest["name"] as? String, !id.isEmpty, let target = manifest["path"] as? String,
                           localTarget(target), manifest["type"] as? String == "stdio",
-                          let allowed = manifest[browser == "Firefox" ? "allowed_extensions" : "allowed_origins"] as? [String] else {
+                          let allowed = manifest[browser == "Firefox" ? "allowed_extensions" : "allowed_origins"] as? [String],
+                          allowed.allSatisfy({ !$0.isEmpty && $0.rangeOfCharacter(from: .controlCharacters) == nil }) else {
                         result.missing("A browser connection manifest was unreadable or malformed."); continue
                     }
                     let signed = host.signature(target)
-                    var fields = ["browser": browser, "host": id, "target": target, "signing": signed.kind, "extensions": "\(allowed.count)"]
+                    let members = Set(allowed).sorted()
+                    // Length prefixes keep member boundaries unambiguous. Publishing a digest
+                    // preserves same-count change detection without retaining extension IDs.
+                    let canonical = members.map { "\($0.utf8.count):\($0)" }.joined()
+                    let digest = SHA256.hash(data: Data(canonical.utf8)).map { String(format: "%02x", $0) }.joined()
+                    var fields = ["browser": browser, "host": id, "target": target, "signing": signed.kind,
+                                  "extensions": "\(members.count)", "origins": digest]
                     fields["team"] = signed.team
                     if signed.kind == "unknown" { result.missing("A browser host target’s signature could not be assessed.") }
                     result.observations.append(Observation(path, id, fields: fields, severity: signed.kind == "invalid" ? .medium : .info,
-                        explanation: "\(browser) has a registration allowing \(allowed.count) extension(s) to communicate with a local program.",
+                        explanation: "\(browser) has a registration allowing \(members.count) extension(s) to communicate with a local program.",
                         guidance: "Check the named software and installed extensions in \(browser)’s settings.", confidence: .high))
                 }
             }

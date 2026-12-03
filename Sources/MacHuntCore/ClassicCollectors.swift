@@ -169,6 +169,25 @@ public enum ClassicCollectors {
 
     static func backgroundItems(_ host: Host) -> CollectionResult {
         var survey = Survey("background-items", "Registered background items")
+        // The registry utility can request interactive administrator authorization.
+        // An ordinary scan inventories bundled helpers and leaves registration unresolved.
+        guard host.isRoot else {
+            survey.gaps.insert("Registration status requires an administrator. Review enabled items in System Settings → General → Login Items & Extensions.")
+            for root in ["/Applications", host.home + "/Applications"] {
+                for app in entries(root, host, &survey) where app.hasSuffix(".app") {
+                    let helpers = root + "/" + app + "/Contents/Library/LoginItems"
+                    for helper in entries(helpers, host, &survey) where helper.hasSuffix(".app") {
+                        let bundle = helpers + "/" + helper
+                        var fields = ["target": bundle, "app": app, "registration": "Unverified"]
+                        let identity = host.signature(bundle)
+                        if let team = identity.team { fields["team"] = team }
+                        survey.observations.append(Observation(bundle, helper, fields: fields,
+                            explanation: "This app contains a login helper. Its presence does not establish whether it is enabled."))
+                    }
+                }
+            }
+            return survey.finish()
+        }
         let result = host.run("/usr/bin/sfltool", ["dumpbtm"])
         guard result.code == 0 else {
             survey.gaps.insert("The background-item registry could not be read.")
@@ -181,9 +200,10 @@ public enum ClassicCollectors {
             guard let title = record["Name"], !title.isEmpty else { return }
             let id = record["UUID"] ?? record["Identifier"] ?? title
             guard seen.insert(id).inserted else { return }
-            survey.observations.append(Observation(id, title, fields: record.filter {
-                ["Developer Name", "Type", "Disposition", "Identifier"].contains($0.key)
-            }))
+            var fields = record.filter { ["Developer Name", "Type", "Disposition", "Identifier"].contains($0.key) }
+            if let team = record["Team Identifier"], !team.isEmpty, team != "(null)" { fields["team"] = team }
+            if let raw = record["URL"], let url = URL(string: raw), url.isFileURL { fields["target"] = url.path }
+            survey.observations.append(Observation(id, title, fields: fields))
         }
         let rows = lines(result.output)
         for row in rows {
@@ -191,7 +211,7 @@ public enum ClassicCollectors {
             guard let colon = row.firstIndex(of: ":") else { continue }
             let key = String(row[..<colon])
             if key == "UUID", record["UUID"] != nil { emit() }
-            if ["Name", "UUID", "Identifier", "Developer Name", "Type", "Disposition"].contains(key) {
+            if ["Name", "UUID", "Identifier", "Developer Name", "Type", "Disposition", "Team Identifier", "URL"].contains(key) {
                 record[key] = row[row.index(after: colon)...].trimmingCharacters(in: .whitespaces)
             }
         }
@@ -371,9 +391,13 @@ public enum ClassicCollectors {
                 survey.gaps.insert("No verifiable \(description.lowercased()) socket records were returned.")
                 continue
             }
-            guard list.code == 0 else { survey.gaps.insert("Some network sockets could not be read."); continue }
+            if list.code != 0 {
+                survey.gaps.insert("Some network sockets could not be read.")
+                if list.output.isEmpty { continue }
+            }
             var owner: String?
             var counts = [String: Int]()
+            var endpoints = [String: Set<String>]()
             var valid = false
             for row in lines(list.output) {
                 guard let marker = row.first else { continue }
@@ -384,8 +408,10 @@ public enum ClassicCollectors {
                     valid = valid || Int(value) != nil
                 case "c": owner = value
                 case "n":
-                    if let owner, !owner.isEmpty, !value.isEmpty { counts[owner, default: 0] += 1 }
-                    else { survey.gaps.insert("A socket had no readable owner or endpoint.") }
+                    if let owner, !owner.isEmpty, !value.isEmpty {
+                        counts[owner, default: 0] += 1
+                        endpoints[owner, default: []].insert(value)
+                    } else { survey.gaps.insert("A socket had no readable owner or endpoint.") }
                 case "f": continue
                 default: survey.gaps.insert("Some socket records could not be interpreted.")
                 }
@@ -393,7 +419,8 @@ public enum ClassicCollectors {
             if valid { survey.reads += 1 } else { survey.gaps.insert("The socket inventory format was unrecognized.") }
             for owner in counts.keys.sorted() {
                 survey.observations.append(Observation("\(state):\(owner)", owner,
-                    fields: ["activity": description, "sockets": "\(counts[owner]!)"]))
+                    fields: ["activity": description, "sockets": "\(counts[owner]!)",
+                             "endpoints": (endpoints[owner] ?? []).sorted().joined(separator: ", ")]))
             }
         }
         return survey.finish()

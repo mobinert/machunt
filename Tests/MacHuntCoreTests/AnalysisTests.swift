@@ -28,9 +28,33 @@ final class AnalysisTests: XCTestCase {
         }
     }
 
+    func testInMemoryPlistAndReceiptThroughProductionCollectors() throws {
+        func snapshot(target: String, team: String, claimed: Bool) throws -> Snapshot {
+            let path = "/Library/LaunchAgents/fixture.plist"
+            let file = try PropertyListSerialization.data(fromPropertyList:["Label":"Fixture","Program":target],format:.binary,options:0)
+            let claims = claimed ? [["pkgid":"org.example.fixture"]] : []
+            let receipt = try PropertyListSerialization.data(fromPropertyList:["path":target,"path-info":claims] as [String:Any],format:.xml,options:0)
+            let host = MacHuntCore.Host(run:{ _,_ in CommandResult(0,String(decoding:receipt,as:UTF8.self)) },
+                            read:{ $0 == path ? file : nil },list:{ $0 == "/Library/LaunchAgents" ? ["fixture.plist"] : [] },
+                            signature:{ _ in SigningInfo("developerID",team:team) },sha256:{ _ in "fixture-hash" })
+            return Snapshot(id:UUID().uuidString,scannedAt:"2026-11-01T00:00:00Z",modules:[
+                ClassicCollectors.launchItems(host),
+                ExtendedCollectors.receipts(host,items:ExtendedCollectors.launchTargets(host))
+            ])
+        }
+        let old = try snapshot(target:"/Applications/ExampleA",team:"FIRST",claimed:true)
+        let new = try snapshot(target:"/Applications/ExampleB",team:"SECOND",claimed:false)
+        let result = GuidedAnalysis.report(new,baseline:old)
+        XCTAssertEqual(result.findings.count,1)
+        let fields = try XCTUnwrap(result.findings.first?.evidence)
+        XCTAssertEqual(fields["oldTarget"],"/Applications/ExampleA")
+        XCTAssertEqual(fields["newTeam"],"SECOND")
+        XCTAssertEqual(fields["receipt"],"No installer package claimed this file.")
+    }
+
     func testHashOnlyUpdateAndUnknownSignatures() throws {
-        let before = scan(["target":"A","team":"ONE","hash":"old"])
-        let after = scan(["target":"A","team":"ONE","hash":"new"])
+        let before = scan(["target":"A","team":"ONE","signing":"developerID","hash":"old"])
+        let after = scan(["target":"A","team":"ONE","signing":"developerID","hash":"new"])
         XCTAssertEqual(GuidedAnalysis.report(after,baseline:before).findings.first?.severity,.low)
         let missing = scan(["target":"A","team":"unknown"],status:.partial)
         XCTAssertTrue(GuidedAnalysis.report(missing,baseline:before).findings.isEmpty)

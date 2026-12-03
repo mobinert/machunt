@@ -12,8 +12,8 @@ final class ClassicCollectorTests: XCTestCase {
         try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
     }
 
-    private func emptyDirectories() -> Host {
-        Host(list: { _ in [] })
+    private func emptyDirectories() -> MacHuntCore.Host {
+        MacHuntCore.Host(list: { _ in [] })
     }
 
     private func alerts(_ result: CollectionResult) -> [Observation] {
@@ -21,7 +21,7 @@ final class ClassicCollectorTests: XCTestCase {
     }
 
     func testAllOriginalModuleIDsAreUniqueAndStable() {
-        let modules = ClassicCollectors.collect(Host(), deep: false)
+        let modules = ClassicCollectors.collect(MacHuntCore.Host(), deep: false)
         XCTAssertEqual(modules.map(\.module), ["posture", "launch-items", "background-items", "schedules", "profiles",
             "extensions", "processes", "sockets", "network-settings", "browser-extensions", "privileged-files",
             "recent-files", "shell-startup", "path-indicators"])
@@ -33,8 +33,8 @@ final class ClassicCollectorTests: XCTestCase {
         let expected = ["csrutil": "System Integrity Protection status: enabled.", "fdesetup": "FileVault is On.",
                         "socketfilterfw": "Firewall is enabled. (State = 1)", "spctl": "assessments enabled",
                         "systemsetup": "Remote Login: Off", "launchctl": "PID\tStatus\tLabel"]
-        func host(_ value: String, _ status: Int32 = 0) -> Host {
-            Host(run: { cmd, _ in
+        func host(_ value: String, _ status: Int32 = 0) -> MacHuntCore.Host {
+            MacHuntCore.Host(run: { cmd, _ in
                 let key = (cmd as NSString).lastPathComponent
                 return CommandResult(key == "csrutil" ? status : 0, key == "csrutil" ? value : expected[key]!)
             })
@@ -82,7 +82,7 @@ final class ClassicCollectorTests: XCTestCase {
 
     func testBackgroundRegistryHandlesEmptyInventoryDuplicateRecordsAndChangedDisposition() {
         func registry(_ body: String, code: Int32 = 0) -> CollectionResult {
-            ClassicCollectors.backgroundItems(Host(run: { _,_ in CommandResult(code, body) }))
+            ClassicCollectors.backgroundItems(MacHuntCore.Host(isRoot: true, run: { _,_ in CommandResult(code, body) }))
         }
         XCTAssertEqual(registry("Records for UID 501").status, .complete)
         let rows = "Records for UID 501\n#1:\nUUID: fixture-1\n Name: Coffee\nDisposition: [enabled, allowed]\n"
@@ -94,6 +94,24 @@ final class ClassicCollectorTests: XCTestCase {
         XCTAssertNotEqual(changed.observations.first?.fields, one.observations.first?.fields)
         XCTAssertEqual(registry("denied", code: 1).status, .unavailable)
         XCTAssertEqual(registry("unexpected text").status, .unavailable)
+    }
+
+    func testUserBackgroundCheckDoesNotRequestInteractiveAuthorization() {
+        let base = "/Applications/Example.app/Contents/Library/LoginItems"
+        let host = MacHuntCore.Host(run: { _,_ in
+            XCTFail("User scans should not invoke the registry authorization helper")
+            return CommandResult(1, "")
+        }, list: {
+            switch $0 {
+            case "/Applications": return ["Example.app"]
+            case base: return ["Helper.app"]
+            default: return []
+            }
+        })
+        let result = ClassicCollectors.backgroundItems(host)
+        XCTAssertEqual(result.status, .partial)
+        XCTAssertEqual(result.observations.first?.id, base + "/Helper.app")
+        XCTAssertEqual(result.observations.first?.fields["registration"], "Unverified")
     }
 
     func testSchedulesReportCountsButNeverExposeCommandBodies() {
@@ -112,7 +130,7 @@ final class ClassicCollectorTests: XCTestCase {
 
     func testProfileCollectorExposesNamesAndOnlyMetadata() throws {
         func profiles(_ text: String, code: Int32 = 0) -> CollectionResult {
-            ClassicCollectors.profiles(Host(run: { _,_ in CommandResult(code, text) }))
+            ClassicCollectors.profiles(MacHuntCore.Host(run: { _,_ in CommandResult(code, text) }))
         }
         XCTAssertEqual(profiles("There are no configuration profiles installed").status, .complete)
         let body = try encoded(["_computerlevel": [["ProfileIdentifier": "org.example.managed",
@@ -126,7 +144,7 @@ final class ClassicCollectorTests: XCTestCase {
 
     func testSystemExtensionAndKernelInventories() {
         func collect(_ sys: CommandResult, _ kernel: CommandResult) -> CollectionResult {
-            ClassicCollectors.extensions(Host(run: { cmd,_ in cmd.hasSuffix("kmutil") ? kernel : sys }))
+            ClassicCollectors.extensions(MacHuntCore.Host(run: { cmd,_ in cmd.hasSuffix("kmutil") ? kernel : sys }))
         }
         let zero = CommandResult(0, "0 extension(s)")
         let stock = CommandResult(0, "com.apple.iokit.IOStorageFamily")
@@ -140,7 +158,7 @@ final class ClassicCollectorTests: XCTestCase {
     }
 
     func testProcessLookupUsesExecutablePathWithSpacesAndNoArguments() {
-        var host = Host(run: { _,_ in CommandResult(0, "95 /Applications/Example Helper.app/Contents/MacOS/Helper\n96 /bin/test") })
+        var host = MacHuntCore.Host(run: { _,_ in CommandResult(0, "95 /Applications/Example Helper.app/Contents/MacOS/Helper\n96 /bin/test") })
         host.signature = { _ in SigningInfo("developerID", team: "VENDOR") }
         let normal = ClassicCollectors.processes(host)
         XCTAssertEqual(normal.observations.first?.fields["target"], target)
@@ -153,15 +171,19 @@ final class ClassicCollectorTests: XCTestCase {
         XCTAssertEqual(ClassicCollectors.processes(host).status, .unavailable)
     }
 
-    func testSocketsSummarizeOwnedConnectionsWithoutRecordingPeers() {
-        var host = Host(run: { _,_ in CommandResult(0, "p123\ncExample\nf15\nn127.0.0.1:3100") })
+    func testSocketsRecordLocalEvidenceAndShareWithoutAddresses() {
+        var host = MacHuntCore.Host(run: { _,_ in CommandResult(0, "p123\ncExample\nf15\nn127.0.0.1:3100") })
         let normal = ClassicCollectors.sockets(host)
         XCTAssertEqual(normal.status, .complete)
         XCTAssertEqual(normal.observations.count, 2)
         host.run = { _,_ in CommandResult(0, "p123\ncExample\nn192.0.2.1:443\nn192.0.2.2:8080") }
         let more = ClassicCollectors.sockets(host)
         XCTAssertEqual(more.observations.first?.fields["sockets"], "2")
-        XCTAssertFalse(String(describing: more).contains("192.0.2"))
+        XCTAssertEqual(more.observations.first?.fields["endpoints"], "192.0.2.1:443, 192.0.2.2:8080")
+        let local = ScanReport(schemaVersion: 3, scannedAt: "2026-01-01T12:00:00Z", modules: [more],
+                               findings: [], isSample: false, isShared: false)
+        let share = GuidedAnalysis.share(local)
+        XCTAssertFalse(String(describing: share).contains("192.0.2"))
         host.run = { _,_ in CommandResult(1, "") }
         XCTAssertEqual(ClassicCollectors.sockets(host).status, .unavailable)
         host.run = { _,_ in CommandResult(0, "unrecognized text") }
@@ -169,7 +191,7 @@ final class ClassicCollectorTests: XCTestCase {
     }
 
     func testDNSHostsAndProxyTreatNewOverridesAsReviewable() {
-        var host = Host(run: { _,args in
+        var host = MacHuntCore.Host(run: { _,args in
             CommandResult(0, args == ["--dns"] ? "DNS configuration\n nameserver[0] : 2001:db8::1" : "<dictionary> {\n HTTPEnable : 0\n}")
         }, read: { _ in Data("127.0.0.1 localhost\n::1 localhost".utf8) })
         let normal = ClassicCollectors.networkSettings(host)
@@ -188,7 +210,7 @@ final class ClassicCollectorTests: XCTestCase {
     func testBrowserReadsVersionedManifestAndDeclaredAccess() {
         let id = String(repeating: "a", count: 32)
         let base = home + "/Library/Application Support/Google/Chrome"
-        var host = Host(run: { _,_ in CommandResult(0, "") }, list: {
+        var host = MacHuntCore.Host(run: { _,_ in CommandResult(0, "") }, list: {
             switch $0 {
             case base: return ["Default"]
             case base + "/Default/Extensions": return [id]
@@ -212,7 +234,7 @@ final class ClassicCollectorTests: XCTestCase {
     }
 
     func testPrivilegedFileInventoryReportsUnfinishedWalkAndIgnoresTruncatedRecord() {
-        var host = Host(run: { _,_ in CommandResult(0, "") }, list: { _ in [] }, exists: { $0 == "/Applications" || $0 == "/private/tmp" })
+        var host = MacHuntCore.Host(run: { _,_ in CommandResult(0, "") }, list: { _ in [] }, exists: { $0 == "/Applications" || $0 == "/private/tmp" })
         XCTAssertTrue(ClassicCollectors.privilegedFiles(host, deep: false).observations.isEmpty)
         host.run = { _,args in
             XCTAssertTrue(args.contains("-print0"))
@@ -230,7 +252,7 @@ final class ClassicCollectorTests: XCTestCase {
     }
 
     func testRecentFileTimesUseBoundedWindowAndIgnoreUnrelatedPaths() {
-        var host = Host(run: { _,args in
+        var host = MacHuntCore.Host(run: { _,args in
             XCTAssertTrue(args.contains("-7")); return CommandResult(0, "")
         }, list: { _ in [] }, exists: { $0 == "/Library/LaunchAgents" })
         XCTAssertEqual(ClassicCollectors.recentFiles(host).status, .complete)
@@ -246,7 +268,7 @@ final class ClassicCollectorTests: XCTestCase {
 
     func testShellStartupPointsToLineAndNeverIncludesSource() {
         let path = home + "/.zprofile"
-        var host = Host(list: { _ in [] }, exists: { $0 == path })
+        var host = MacHuntCore.Host(list: { _ in [] }, exists: { $0 == path })
         host.read = { _ in Data("# python3 -c harmless\nexport LANG=C".utf8) }
         XCTAssertTrue(ClassicCollectors.shellStartup(host).observations.isEmpty)
         host.read = { _ in Data("# a comment\npython3 -c 'print(\"PRIVATE-FIXTURE\")'".utf8) }
@@ -274,6 +296,6 @@ final class ClassicCollectorTests: XCTestCase {
         items.observations[0].fields.removeValue(forKey: "signing")
         XCTAssertEqual(ClassicCollectors.indicators(host, launch: items).status, .partial)
         XCTAssertEqual(alerts(ClassicCollectors.indicators(host, launch: items)).count, 1)
-        XCTAssertEqual(ClassicCollectors.indicators(Host(), launch: launch).status, .unavailable)
+        XCTAssertEqual(ClassicCollectors.indicators(MacHuntCore.Host(), launch: launch).status, .unavailable)
     }
 }
