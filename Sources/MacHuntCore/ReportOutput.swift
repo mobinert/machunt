@@ -33,6 +33,8 @@ public enum ReportOutput {
         var findings = obj["findings"] as? [[String:Any]] ?? []
         for i in findings.indices {
             let f = report.findings[i]
+            let category = ["changed","added","removed"].first { f.id.hasPrefix(f.module + "." + $0 + ":") } ?? "observed"
+            findings[i]["ruleID"] = f.module + "." + category
             findings[i]["message"] = f.title
             findings[i]["severityLevel"] = f.severity.rawValue
             findings[i]["severity"] = f.severity == .critical ? "crit" : f.severity == .medium ? "med" : f.severity.rawValue

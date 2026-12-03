@@ -63,6 +63,29 @@ final class AnalysisTests: XCTestCase {
         XCTAssertEqual(GuidedAnalysis.report(raised,baseline:before).findings.count,1)
     }
 
+    func testCorrelationRequiresOneMatchingStartupTarget() throws {
+        let old = scan(["target":"/Example/Old","team":"ONE"])
+        var new = scan(["target":"/Example/New","team":"TWO"])
+        let running = Observation("/Example/New","Running helper",fields:["target":"/Example/New"],severity:.low,
+                                  explanation:"Observed in the process list.")
+        new.modules.append(CollectionResult("processes","Running programs",observations:[running]))
+        let combined = GuidedAnalysis.report(new,baseline:old)
+        XCTAssertEqual(combined.findings.count,1)
+        XCTAssertNotNil(combined.findings.first?.evidence["processes"])
+        new.modules[0].observations.append(Observation("second registration","Another helper",fields:["target":"/Example/New"]))
+        XCTAssertTrue(GuidedAnalysis.report(new,baseline:old).findings.contains { $0.module == "processes" })
+    }
+
+    func testDifferentPrivilegeContextsCannotProduceChanges() {
+        var first = scan(["target":"A"])
+        var next = scan(["target":"B"])
+        first.scope = "system"
+        next.scope = "user"
+        let result = GuidedAnalysis.report(next,baseline:first)
+        XCTAssertTrue(result.findings.isEmpty)
+        XCTAssertTrue(result.modules.last?.note.contains("different permission level") == true)
+    }
+
     func testDeniedReadsCannotCreateRemovalsOrDeductPoints() throws {
         let before = scan(["target":"x"])
         var after = scan([:],status:.unavailable)
@@ -98,7 +121,7 @@ final class AnalysisTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at:root) }
         let store = ScanStore(directory:root)
         let initial = scan(["target":"initial","team":"ONE"])
-        var next = scan(["target":"second","team":"TWO"])
+        var next = scan(["target":"second","team":"TWO","hash":"identical"])
         next.modules[0].observations.append(Observation("other","Other helper",fields:["target":"extra"]))
         try store.saveCandidate(initial,comparedWith:nil)
         XCTAssertNil(try store.baseline())
@@ -109,13 +132,32 @@ final class AnalysisTests: XCTestCase {
         let delayed = scan(["target":"stale"])
         try store.saveCandidate(delayed,comparedWith:initial.id)
         XCTAssertThrowsError(try store.accept(delayed.id))
-        let partial = scan(["target":"second"],status:.partial)
+        let partial = scan(["target":"second","hash":"identical"],status:.partial)
         try store.saveCandidate(partial,comparedWith:next.id)
         _ = try store.accept(partial.id)
         let observations = try XCTUnwrap(store.baseline()?.modules.first?.observations)
         XCTAssertEqual(Set(observations.map(\.id)),["helper","other"])
         XCTAssertEqual(observations.first { $0.id == "helper" }?.fields["team"],"TWO")
         XCTAssertThrowsError(try store.accept("../baseline"))
+    }
+
+    func testAcceptanceCannotAttributeOldPublisherToNewTarget() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let store = ScanStore(directory:root)
+        let old = scan(["target":"/A","team":"OLD","signing":"developerID","hash":"old"])
+        try store.saveCandidate(old,comparedWith:nil)
+        _ = try store.accept(old.id)
+        let unreadable = scan(["target":"/B","signing":"unknown"],status:.partial)
+        let change = try XCTUnwrap(GuidedAnalysis.report(unreadable,baseline:old).findings.first)
+        XCTAssertEqual(change.evidence["oldTeam"],"OLD")
+        XCTAssertNil(change.evidence["newTeam"])
+        try store.saveCandidate(unreadable,comparedWith:old.id)
+        _ = try store.accept(unreadable.id)
+        let accepted = try XCTUnwrap(store.baseline())
+        XCTAssertEqual(accepted.modules[0].observations[0].fields,["target":"/B"])
+        let verified = scan(["target":"/B","team":"NEW","signing":"developerID","hash":"new"])
+        XCTAssertTrue(GuidedAnalysis.report(verified,baseline:accepted).findings.isEmpty)
     }
 
     func testReportOutputRejectsOverwriteAndEscapesControlCharacters() throws {

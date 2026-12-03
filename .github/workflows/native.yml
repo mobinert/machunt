@@ -2,7 +2,7 @@ name: Native scanner
 on:
   pull_request:
   push:
-    branches: [main, release/machunt-3]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read

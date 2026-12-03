@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import XCTest
 @testable import MacHuntCore
 
@@ -78,6 +79,34 @@ final class ClassicCollectorTests: XCTestCase {
         let malformed = ClassicCollectors.launchItems(host)
         XCTAssertEqual(malformed.status, .partial)
         XCTAssertTrue(malformed.observations.isEmpty)
+    }
+
+    /// Exercise the real Security.framework path when a Developer ID app is already installed.
+    /// Inspect certificate subjects independently so an Apple root cannot turn a vendor into Apple.
+    func testRealDeveloperIDChainIsDistinctFromAppleSoftware() throws {
+        let host = Host.live()
+        XCTAssertEqual(host.signature("/usr/bin/true").kind, "apple")
+        let apps = try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: "/Applications"),
+                                                              includingPropertiesForKeys: nil)
+        for app in apps where app.pathExtension == "app" {
+            guard let executable = Bundle(url: app)?.executableURL else { continue }
+            var code: SecStaticCode?
+            guard SecStaticCodeCreateWithPath(executable as CFURL, [], &code) == errSecSuccess, let code else { continue }
+            var info: CFDictionary?
+            guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+                  let dictionary = info as? [String: Any],
+                  let chain = dictionary[kSecCodeInfoCertificates as String] as? [SecCertificate],
+                  let leaf = chain.first, let anchor = chain.last,
+                  let publisher = SecCertificateCopySubjectSummary(leaf) as String?,
+                  let root = SecCertificateCopySubjectSummary(anchor) as String?,
+                  publisher.hasPrefix("Developer ID Application:"), root.contains("Apple Root"),
+                  SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: 1 << 29), nil) == errSecSuccess else { continue }
+            let result = host.signature(executable.path)
+            XCTAssertEqual(result.kind, "developerID")
+            XCTAssertNotNil(result.team)
+            return
+        }
+        throw XCTSkip("No installed app has an independently verifiable Developer ID signature.")
     }
 
     func testBackgroundRegistryHandlesEmptyInventoryDuplicateRecordsAndChangedDisposition() {

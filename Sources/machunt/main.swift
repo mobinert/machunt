@@ -58,7 +58,7 @@ func run(_ args: [String]) throws {
         let baseline = try store.baseline()
         let host = Host.live()
         let modules = ClassicCollectors.collect(host,deep:deep) + ExtendedCollectors.collect(host,deep:deep)
-        let snapshot = Snapshot(id:id,scannedAt:ISO8601DateFormatter().string(from:Date()),modules:modules)
+        let snapshot = Snapshot(id:id,scannedAt:ISO8601DateFormatter().string(from:Date()),modules:modules,scope:host.isRoot ? "system" : "user")
         report = GuidedAnalysis.report(snapshot,baseline:baseline)
         candidate = snapshot
         parent = baseline?.id

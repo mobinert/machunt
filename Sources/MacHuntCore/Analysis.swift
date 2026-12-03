@@ -4,9 +4,10 @@ public struct Snapshot: Codable, Equatable {
     public var id: String
     public var scannedAt: String
     public var modules: [CollectionResult]
+    public var scope: String?
 
-    public init(id: String, scannedAt: String, modules: [CollectionResult]) {
-        self.id = id; self.scannedAt = scannedAt; self.modules = modules
+    public init(id: String, scannedAt: String, modules: [CollectionResult], scope: String? = nil) {
+        self.id = id; self.scannedAt = scannedAt; self.modules = modules; self.scope = scope
     }
 }
 
@@ -31,7 +32,8 @@ public enum GuidedAnalysis {
             guard let target = item.fields["target"] else { return nil }
             return (target, item)
         }, uniquingKeysWith: { first, _ in first })
-        let previous = baseline?.modules ?? []
+        let comparable = current.scope == baseline?.scope ? baseline : nil
+        let previous = comparable?.modules ?? []
         for module in current.modules {
             guard module.status != .unavailable else { continue }
             let before = previous.first { $0.module == module.module && $0.status != .unavailable }
@@ -76,23 +78,54 @@ public enum GuidedAnalysis {
             }
         }
         if let i = modules.firstIndex(where: { $0.module == "baseline" }) {
-            modules[i].note = baseline.map { "Compared with the accepted scan from " + $0.scannedAt + "." }
-                ?? "First scan. Review the findings before accepting a baseline."
+            modules[i].note = comparable.map { "Compared with the accepted scan from " + $0.scannedAt + "." }
+                ?? (baseline == nil ? "First scan. Review the findings before accepting a baseline." : "The accepted scan used a different permission level. Use the same account and level to compare changes.")
         }
+        findings = correlate(findings, modules: current.modules)
         findings.sort { $0.severity != $1.severity ? $0.severity.rank > $1.severity.rank : $0.id < $1.id }
         return ScanReport(schemaVersion: 3, scannedAt: current.scannedAt, modules: modules, findings: findings,
                           isSample: isSample, isShared: false)
+    }
+
+    // Attach evidence only when one startup entry refers to this exact executable.
+    // Shared interpreters and multiple startup registrations are deliberately ambiguous.
+    private static func correlate(_ findings: [Finding], modules: [CollectionResult]) -> [Finding] {
+        guard let startup = modules.first(where: { $0.module == "launch-items" }) else { return findings }
+        let registrations = Dictionary(grouping:startup.observations, by:{ $0.fields["target"] ?? "" })
+        var combined = findings
+        var consumed = Set<Int>()
+        var owners = [String:Int]()
+        for (index, f) in findings.enumerated() where f.module == "launch-items" {
+            guard let target = f.evidence["newTarget"] ?? f.evidence["target"],
+                  registrations[target]?.count == 1 else { continue }
+            owners[target] = index
+        }
+        for m in modules where m.module == "processes" || m.module == "privileged-helpers" {
+            guard m.status != .unavailable else { continue }
+            for item in m.observations {
+                guard let target = item.fields["target"], let i = owners[target] else { continue }
+                combined[i].evidence[m.module] = m.module == "processes" ? "Observed running during this scan." : "Installed as a privileged helper."
+            }
+        }
+        for (index, f) in findings.enumerated() where ["processes","privileged-helpers","path-indicators"].contains(f.module) {
+            guard let target = f.evidence["target"] ?? f.evidence["newTarget"], let i = owners[target] else { continue }
+            combined[i].evidence[f.module + " · " + f.title] = f.explanation
+            if f.severity.rank > combined[i].severity.rank { combined[i].severity = f.severity }
+            consumed.insert(index)
+        }
+        return combined.enumerated().compactMap { consumed.contains($0.offset) ? nil : $0.element }
     }
 
     private static func changed(_ module: String, _ old: Observation, _ new: Observation, keys: [String]) -> Finding? {
         var evidence = [String:String]()
         var differences = [String]()
         for key in keys {
-            guard let a = old.fields[key], let b = new.fields[key], a != "unknown", b != "unknown" else { continue }
             let name = key.prefix(1).uppercased() + key.dropFirst()
+            let a = old.fields[key].flatMap { $0 == "unknown" ? nil : $0 }
+            let b = new.fields[key].flatMap { $0 == "unknown" ? nil : $0 }
             evidence["old" + name] = a
             evidence["new" + name] = b
-            if a != b { differences.append(key) }
+            if let a, let b, a != b { differences.append(key) }
         }
         guard !differences.isEmpty else { return nil }
         let identityChange = differences.contains("team") || differences.contains("signing")

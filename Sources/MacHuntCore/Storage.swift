@@ -68,6 +68,9 @@ public struct ScanStore {
             }
             let old = try load(Snapshot.self,"baseline.json")
             if old?.id == id { return id }
+            if let old, old.scope != candidate.snapshot.scope {
+                throw MacHuntError("This baseline was created with a different permission level. Use a separate MACHUNT_STATE_DIR or repeat the original scan context.")
+            }
             guard candidate.parent == old?.id else { throw MacHuntError("The accepted baseline changed. Run a fresh scan and review it first.") }
             var new = candidate.snapshot
             guard new.modules.contains(where:{ $0.status != .unavailable }) else { throw MacHuntError("This scan has no readable comparison sources.") }
@@ -77,7 +80,15 @@ public struct ScanStore {
                 var observations = GuidedAnalysis.index(module.observations)
                 for item in prior.observations {
                     if var observed = observations[item.id] {
-                        observed.fields = item.fields.merging(observed.fields.filter { $0.value != "unknown" }) { _, fresh in fresh }
+                        let fresh = observed.fields.filter { $0.value != "unknown" }
+                        let sameBytes = fresh["hash"].map { !$0.isEmpty && $0 == item.fields["hash"] } == true
+                        let sameTarget = fresh["target"] != nil && fresh["target"] == item.fields["target"]
+                        let sameSigning = fresh["signing"] == nil || fresh["signing"] == item.fields["signing"]
+                        if sameBytes && sameTarget && sameSigning {
+                            observed.fields = item.fields.merging(fresh) { _, value in value }
+                        } else {
+                            observed.fields = fresh
+                        }
                         observations[item.id] = observed
                     } else if module.status == .partial { observations[item.id] = item }
                 }
