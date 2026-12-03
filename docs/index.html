@@ -36,7 +36,7 @@ nav{display:flex;gap:22px;align-items:center;font-size:.88rem}nav a{color:#eef5e
 .hero{padding-block:clamp(56px,9vw,106px);display:grid;grid-template-columns:0.91fr 1.09fr;gap:clamp(24px,4vw,54px);align-items:center}
 h1,h2{font-family:var(--serif);font-weight:normal;line-height:1.04;letter-spacing:-.054em}h1{font-size:clamp(3.3rem,5.7vw,5.2rem);margin:0;max-width:11ch}h2{font-size:clamp(2.25rem,4vw,3.35rem);margin:0 0 14px}
 .hero p{font-size:clamp(1.05rem,1.35vw,1.23rem);max-width:39ch;color:var(--sub);margin:22px 0 25px}.primary{display:inline-block;background:var(--dark);color:#f8f8ee;border-radius:5px;padding:12px 20px;font-size:.96rem;font-weight:700;text-decoration:none}.primary:hover{background:#246149}
-figure{margin:0}.poster{border:1px solid #7d9480;background:#b9cdb7;box-shadow:7px 8px 0 #dbe4d5;padding:clamp(10px,1.8vw,22px);border-radius:9px;display:block;overflow:hidden}.poster img{display:block;width:100%;height:auto;border:1px solid #899d8b;border-radius:4px}figcaption{font-size:.85rem;color:var(--sub);margin-top:13px}
+.trial{margin-top:12px;font-size:.92rem}figure{margin:0}.poster{border:1px solid #7d9480;background:#b9cdb7;box-shadow:7px 8px 0 #dbe4d5;padding:clamp(10px,1.8vw,22px);border-radius:9px;display:block;overflow:hidden}.poster img{display:block;width:100%;height:auto;border:1px solid #899d8b;border-radius:4px}figcaption{font-size:.85rem;color:var(--sub);margin-top:13px}
 .band{border-block:1px solid var(--line);background:#e8eee2;padding-block:clamp(38px,5.8vw,76px)}.split{display:grid;grid-template-columns:1fr 1.18fr;align-items:start;gap:clamp(24px,6vw,80px)}.split p{color:var(--sub);max-width:43ch}.movie{display:block;width:100%;aspect-ratio:16/9;background:var(--dark);border:1px solid #869c88;border-radius:6px}
 #install{padding-block:clamp(44px,6.5vw,90px)}.commands{border:1px solid var(--line);background:#fffef8;border-radius:6px;padding:16px 20px;line-height:1.6;overflow-x:auto}.commands code{font:500 .94rem/1.9 ui-monospace,'SFMono-Regular',Menlo,monospace}.small{font-size:.88rem}
 footer{border-top:1px solid var(--line);padding-block:24px;color:var(--sub);font-size:.87rem}footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
@@ -49,7 +49,8 @@ footer{border-top:1px solid var(--line);padding-block:24px;color:var(--sub);font
 <main id="main">
 <section class="hero wrap"><div><h1>What changed on your Mac?</h1>
 <p>MacHunt shows which changes deserve a closer look, who signed the software involved, and where to check it yourself.</p>
-<a class="primary" href="demo/report.html">Try the sample report ↗</a></div>
+<a class="primary" href="demo/report.html">Try the sample report ↗</a>
+<div class="trial"><a href="https://github.com/mobinert/machunt/issues/3">Join the two-minute first-use trial</a></div></div>
 <figure><a class="poster" href="demo/report.html" aria-label="Open the interactive MacHunt sample report"><img src="demo/report-preview.png" width="1100" height="720" alt="MacHunt sample report showing a changed login helper"></a>
 <figcaption>One login helper, two scans. Compare the program it starts and its publisher.</figcaption></figure></section>
 <section class="band" id="walkthrough"><div class="wrap split"><div><h2>Read a report in one minute.</h2>
