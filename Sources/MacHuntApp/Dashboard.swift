@@ -26,6 +26,7 @@ struct Dashboard: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(minWidth: 740, minHeight: 530)
+        .background(Color(nsColor: .windowBackgroundColor))
         .alert("MacHunt", isPresented: Binding(get: { session.message != nil }, set: { if !$0 { session.message = nil } })) {
             Button("OK") { session.message = nil }
         } message: { Text(verbatim: session.message ?? "") }

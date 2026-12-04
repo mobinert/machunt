@@ -51,7 +51,11 @@ ditto -x -k --norsrc --noextattr --noqtn "$archive" "$scratch"
 app="$scratch/MacHunt.app"
 codesign --verify --deep --strict --all-architectures --verbose=1 "$app"
 for binary in "$app/Contents/MacOS/MacHuntApp" "$app/Contents/Helpers/machunt"; do
-    /usr/bin/xcrun lipo -verify_arch arm64 x86_64 "$binary"
+    archs=$(/usr/bin/xcrun lipo -archs "$binary")
+    case "$archs" in
+        "arm64 x86_64"|"x86_64 arm64") ;;
+        *) echo "Expected Intel and Apple Silicon executable slices." >&2; exit 1 ;;
+    esac
     entitlements="$scratch/entitlements.plist"
     codesign -d --entitlements - --xml "$binary" > "$entitlements" 2>/dev/null
     python3 - "$entitlements" <<'PY'
