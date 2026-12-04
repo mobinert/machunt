@@ -109,7 +109,10 @@ private struct ScanSetup: View {
                          ? "Keeps check names, severity and coverage. Local paths and evidence are left out of the exported report."
                          : "Includes local paths, software identities and evidence. Review it privately before sharing any part of it.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Text("Comparison data is stored locally in both modes.").font(.caption).foregroundStyle(.secondary)
+                    if !session.limited {
+                        Text("After you review a full scan, you can use it as the baseline for future comparisons.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }.disabled(session.busy != nil)
                 Toggle(isOn: $session.deep) {
                     VStack(alignment: .leading, spacing: 3) {

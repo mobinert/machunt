@@ -37,6 +37,8 @@ jobs:
           archive="machunt-$version.tar.gz"
           mkdir "$directory"
           git archive --format=tar --prefix="machunt-$version/" HEAD | gzip -n -9 > "$directory/$archive"
+          "$cli" demo --output "$RUNNER_TEMP/machunt-privacy-example"
+          python3 scripts/check-source-privacy.py "$directory/$archive" "$RUNNER_TEMP/machunt-privacy-example/report.html"
           cd "$directory"
           shasum -a 256 "$archive" > SHA256SUMS
       - name: Publish the source archive and its checksum
