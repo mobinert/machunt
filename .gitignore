@@ -4,6 +4,9 @@ machunt_report_*.html
 machunt_summary_*.json
 .machunt_baseline.txt
 
+# Retired recording of a real device
+/assets/demo.gif
+
 # macOS cruft
 .DS_Store
 .AppleDouble

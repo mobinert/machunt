@@ -16,9 +16,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Record environment
         run: sw_vers && uname -m && swift --version
+      - name: Verify Bash sharing with fictional inputs
+        run: /bin/bash Tests/legacy-privacy.sh
       - name: Run collector and report tests
         run: swift test
       - name: Exercise release executable
@@ -30,7 +32,9 @@ jobs:
           "$bin" --version
           "$bin" demo --output "$RUNNER_TEMP/machunt-demo"
           cmp "$RUNNER_TEMP/machunt-demo/report.html" docs/demo/report.html
-          "$bin" check --redact --output "$RUNNER_TEMP/machunt-live"
+          export MACHUNT_STATE_DIR="$RUNNER_TEMP/isolated-baseline"
+          /usr/bin/sandbox-exec -p '(version 1) (allow default) (deny network-outbound (remote ip "*:*")) (deny network-inbound (local ip "*:*"))' "$bin" check --redact --output "$RUNNER_TEMP/machunt-live"
+          test ! -e "$MACHUNT_STATE_DIR"
           python3 - "$RUNNER_TEMP/machunt-demo" "$RUNNER_TEMP/machunt-live" <<'PY'
           import json, pathlib, sys
           demo, live = [json.loads((pathlib.Path(p) / "report.json").read_text()) for p in sys.argv[1:]]

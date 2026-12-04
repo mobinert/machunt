@@ -14,6 +14,22 @@ public enum JSONFile {
     }
 }
 
+// Open the temporary file with its final permissions before storing any data.
+enum PrivateFile {
+    static func write(_ data: Data, to destination: URL) throws {
+        let temporary = destination.deletingLastPathComponent().appendingPathComponent(".machunt-write-" + UUID().uuidString)
+        let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue:errno) ?? .EIO) }
+        defer { _ = unlink(temporary.path) }
+        let handle = FileHandle(fileDescriptor:fd, closeOnDealloc:true)
+        try handle.write(contentsOf:data)
+        try handle.close()
+        guard rename(temporary.path,destination.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue:errno) ?? .EIO)
+        }
+    }
+}
+
 public struct ScanStore {
     public let directory: URL
     private let files = FileManager.default
@@ -30,6 +46,13 @@ public struct ScanStore {
         defer { close(fd) }
         guard flock(fd, LOCK_EX) == 0 else { throw MacHuntError("Cannot lock the local baseline store.") }
         defer { _ = flock(fd, LOCK_UN) }
+        let ignore = directory.appendingPathComponent(".gitignore")
+        if !files.fileExists(atPath:ignore.path) {
+            // A custom state directory can live inside a checkout. Protect only files managed here.
+            let patterns = "/state.lock\n/baseline.json\n/latest.json\n/????????-????-????-????-????????????.json\n/.machunt-write-*\n"
+            do { try Data(patterns.utf8).write(to:ignore,options:.withoutOverwriting) }
+            catch let error as CocoaError where error.code == .fileWriteFileExists { }
+        }
         return try body()
     }
 
@@ -39,7 +62,10 @@ public struct ScanStore {
         return try JSONDecoder().decode(type, from:Data(contentsOf:url))
     }
 
-    public func baseline() throws -> Snapshot? { try withLock { try load(Snapshot.self,"baseline.json") } }
+    public func baseline() throws -> Snapshot? {
+        guard files.fileExists(atPath:directory.path) else { return nil }
+        return try withLock { try load(Snapshot.self,"baseline.json") }
+    }
 
     public func saveCandidate(_ scan: Snapshot, comparedWith parent: String?) throws {
         try withLock {
@@ -54,8 +80,8 @@ public struct ScanStore {
                 return CollectionResult(module.module,module.title,status:module.status,observations:observations)
             }
             let candidate = Candidate(snapshot:compact, parent:parent)
-            try JSONFile.data(candidate).write(to:directory.appendingPathComponent(scan.id + ".json"),options:.atomic)
-            try JSONFile.data(scan.id).write(to:directory.appendingPathComponent("latest.json"),options:.atomic)
+            try PrivateFile.write(JSONFile.data(candidate),to:directory.appendingPathComponent(scan.id + ".json"))
+            try PrivateFile.write(JSONFile.data(scan.id),to:directory.appendingPathComponent("latest.json"))
         }
     }
 
@@ -94,7 +120,7 @@ public struct ScanStore {
                 }
                 new.modules[index].observations = observations.values.sorted { $0.id < $1.id }
             }
-            try JSONFile.data(new).write(to:directory.appendingPathComponent("baseline.json"),options:.atomic)
+            try PrivateFile.write(JSONFile.data(new),to:directory.appendingPathComponent("baseline.json"))
             return id
         }
     }

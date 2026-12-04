@@ -3,7 +3,7 @@ import AppKit
 import MacHuntCore
 import Darwin
 
-let version = "3.0.0-rc.1"
+let version = "3.0.0-rc.2"
 let help = """
 MacHunt \(version)
   machunt check [--open] [--deep] [--redact] [--output NEW_DIRECTORY]
@@ -60,12 +60,12 @@ func run(_ args: [String]) throws {
         let modules = ClassicCollectors.collect(host,deep:deep) + ExtendedCollectors.collect(host,deep:deep)
         let snapshot = Snapshot(id:id,scannedAt:ISO8601DateFormatter().string(from:Date()),modules:modules,scope:host.isRoot ? "system" : "user")
         report = GuidedAnalysis.report(snapshot,baseline:baseline)
-        candidate = snapshot
+        if !shared { candidate = snapshot }
         parent = baseline?.id
     }
     let visible = shared ? GuidedAnalysis.share(report) : report
     try ReportOutput.write(visible,to:destination,host:mode == "demo" ? "Example Mac" : ProcessInfo.processInfo.hostName,
-                           privileged:mode == "check" && geteuid() == 0)
+                           privileged:mode == "check" && geteuid() == 0, scanID:candidate?.id)
     if let candidate { try store.saveCandidate(candidate,comparedWith:parent) }
     let noun = visible.findings.count == 1 ? "finding" : "findings"
     print("\(visible.findings.count) \(noun). \(visible.modules.filter { $0.status == .complete }.count) of \(visible.modules.count) checks completed fully.")

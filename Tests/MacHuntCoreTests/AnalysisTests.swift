@@ -169,6 +169,45 @@ final class AnalysisTests: XCTestCase {
         }
     }
 
+    func testLiveReportsAndStateAreOwnerOnly() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:root) }
+        func mode(_ url:URL) throws -> Int {
+            let attributes = try FileManager.default.attributesOfItem(atPath:url.path)
+            return try XCTUnwrap(attributes[.posixPermissions] as? NSNumber).intValue & 0o777
+        }
+        let snapshot = scan(["target":"/Applications/Example"])
+        let dest = root.appendingPathComponent("custom-output")
+        let report = GuidedAnalysis.report(snapshot,baseline:nil)
+        try ReportOutput.write(report,to:dest,host:"Example",privileged:false,scanID:snapshot.id)
+        XCTAssertEqual(try mode(dest),0o700)
+        for name in ["report.html","report.txt","report.json"] {
+            XCTAssertEqual(try mode(dest.appendingPathComponent(name)),0o600)
+        }
+        XCTAssertEqual(try String(contentsOf:dest.appendingPathComponent(".gitignore"),encoding:.utf8),"*\n")
+        let state = root.appendingPathComponent("state")
+        let store = ScanStore(directory:state)
+        XCTAssertNil(try store.baseline())
+        XCTAssertFalse(FileManager.default.fileExists(atPath:state.path))
+        try store.saveCandidate(snapshot,comparedWith:nil)
+        _ = try store.accept(snapshot.id)
+        XCTAssertEqual(try mode(state),0o700)
+        for name in ["baseline.json","latest.json",snapshot.id + ".json","state.lock"] {
+            XCTAssertEqual(try mode(state.appendingPathComponent(name)),0o600)
+        }
+    }
+
+    func testBaselineReceiptIsLimitedToDetailedLiveReports() throws {
+        let snapshot = scan(["target":"private-fixture"])
+        let report = GuidedAnalysis.report(snapshot,baseline:nil)
+        for (payload, hasReceipt) in [(report,true),(GuidedAnalysis.share(report),false),(GuidedAnalysis.demo(),false)] {
+            let data = try ReportOutput.json(payload,host:"Example",privileged:false,reportFile:"report.txt",scanID:snapshot.id)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with:data) as? [String:Any])
+            XCTAssertEqual(json["scanID"] as? String,hasReceipt ? snapshot.id : nil)
+        }
+    }
+
     func testReportOutputRejectsOverwriteAndEscapesControlCharacters() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at:root) }
