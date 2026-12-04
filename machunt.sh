@@ -25,14 +25,16 @@
 # files) and we want to keep scanning and report what we can.
 set -o pipefail 2>/dev/null
 
-MACHUNT_VERSION="2.0.0"
+MACHUNT_VERSION="2.0.1"
+DESKTOP_DIR="$HOME/Desktop"
 
 # ----- Command-line options ------------------------------------------
 WANT_JSON=0
 WANT_HTML=0
 WANT_DEEP=0
 WANT_REDACT=0
-NO_DESKTOP=0
+NO_DESKTOP=1
+parse_options() {
 for arg in "$@"; do
   case "$arg" in
     --json)        WANT_JSON=1 ;;
@@ -40,6 +42,7 @@ for arg in "$@"; do
     --deep)        WANT_DEEP=1 ;;
     --redact)      WANT_REDACT=1 ;;
     --no-desktop)  NO_DESKTOP=1 ;;
+    --desktop)     NO_DESKTOP=0 ;;
     -v|--version)
       printf 'machunt v%s\n' "$MACHUNT_VERSION"; exit 0 ;;
     -h|--help)
@@ -55,20 +58,20 @@ Options:
   --json          Also write a machine-readable JSON summary of findings
   --deep          Enable slower deep checks (unified-log triage of the
                   last 12h for suspicious process spawns)
-  --redact        Mask machine identifiers (hostname, username) in all
-                  output so a report or screen recording can be shared
-                  publicly without revealing who or what you are
-  --no-desktop    Do not place a copy of the report on the Desktop
+  --redact        Share only severity counts, score and grade. The terminal,
+                  text, HTML and JSON omit all individual findings and paths.
+  --desktop       Also copy detailed reports to the Desktop (opt in)
+  --no-desktop    Keep the report only in the current folder (default)
   -h, --help      Show this help
 
-The full text report is saved in the directory you run the tool from,
-and (unless --no-desktop) a copy is placed on your Desktop. Every run also
-prints a 0–100 security-posture score with a letter grade.
+Detailed reports are private files in the current folder. Choose a local folder
+outside cloud storage. Redacted runs never copy a report to the Desktop.
 EOF
       exit 0 ;;
-    *) printf 'Unknown option: %s (try --help)\n' "$arg" >&2; exit 2 ;;
+    *) printf 'Unknown option. Run with --help for usage.\n' >&2; exit 2 ;;
   esac
 done
+}
 
 # Machine-identifier accessors — with --redact these return placeholders so a
 # report or demo recording can be published without leaking your name/host.
@@ -76,20 +79,39 @@ _host_id() { if [ "$WANT_REDACT" -eq 1 ]; then printf '[redacted]'; else scutil 
 _user_id() { if [ "$WANT_REDACT" -eq 1 ]; then printf '[redacted]'; else whoami; fi; }
 
 # ----- Output setup --------------------------------------------------
-TS="$(date +%Y%m%d_%H%M%S)"
-# Save the report in the directory the tool is run from (the current
-# working directory), not the home folder.
-RUN_DIR="$(pwd)"
-REPORT="${RUN_DIR}/machunt_report_${TS}.txt"
-: > "$REPORT" 2>/dev/null || { echo "Cannot write report to $RUN_DIR — run from a writable directory."; exit 1; }
+# Noclobber prevents following a file or symlink left at an output name.
+reserve_file() {
+  [ ! -e "$1" ] && [ ! -L "$1" ] && (set -C; : > "$1") 2>/dev/null
+}
 
-# Findings are recorded — with a severity and the module that raised them —
-# to a single temp file so that counts and grouping survive subshells (many
-# probes run inside pipes / while-read loops). Format is TAB-delimited:
-#   severity<TAB>module<TAB>message      severity ∈ crit | high | med | low
-FIND_FILE="$(mktemp "${TMPDIR:-/tmp}/machunt_find.XXXXXX")"
-cleanup() { rm -f "$FIND_FILE" 2>/dev/null; }
-trap cleanup EXIT
+prepare_output() {
+  umask 077
+  SCAN_TMP="$(mktemp -d "${TMPDIR:-/tmp}/machunt.XXXXXXXX" 2>/dev/null)" || return 1
+  trap 'rm -rf -- "$SCAN_TMP"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  FIND_FILE="$SCAN_TMP/findings"
+  : > "$FIND_FILE" || return 1
+  if [ "$WANT_REDACT" -eq 1 ]; then
+    TS="shared_${SCAN_TMP##*.}"
+  else
+    TS="$(date +%Y%m%d_%H%M%S)_${SCAN_TMP##*.}"
+  fi
+  RUN_DIR="$PWD"
+  TEXT="$RUN_DIR/machunt_report_${TS}.txt"
+  HTML="$RUN_DIR/machunt_report_${TS}.html"
+  JSON="$RUN_DIR/machunt_summary_${TS}.json"
+  reserve_file "$TEXT" || return 1
+  if [ "$WANT_HTML" -eq 1 ]; then reserve_file "$HTML" || return 1; fi
+  if [ "$WANT_JSON" -eq 1 ]; then reserve_file "$JSON" || return 1; fi
+  REPORT="$TEXT"
+  if [ "$WANT_REDACT" -eq 1 ]; then
+    # Many legacy probes append their own lines using tee. Discard at the sink.
+    REPORT=/dev/null
+    NO_DESKTOP=1
+  fi
+}
 
 CURRENT_MODULE="startup"
 
@@ -115,7 +137,13 @@ info()  { log "  ${C}[info]${N} $*"; }
 # record <severity> <message> — remember a finding for the summary/JSON/HTML.
 record() {
   local sev="$1"; shift
+  case "$sev" in crit|high|med|low) ;; *) return 1 ;; esac
+  if [ "$WANT_REDACT" -eq 1 ]; then
+    printf '%s\n' "$sev" >> "$FIND_FILE"
+    return
+  fi
   local msg="$*"
+  msg="${msg//$'\n'/ }"
   msg="${msg//$'\t'/ }"        # keep the TAB delimiter clean
   printf '%s\t%s\t%s\n' "$sev" "$CURRENT_MODULE" "$msg" >> "$FIND_FILE"
 }
@@ -147,17 +175,6 @@ plist_program() {
   echo "$prog"
 }
 
-# notarized <path>: best-effort Gatekeeper assessment of a binary/bundle.
-# Notarization means Apple scanned it for malware. A Developer-ID target that
-# is NOT notarized is more worth a look. Echoes: "yes" | "no" | "?"
-notarized() {
-  local out
-  out="$(spctl --assess --type execute -v "$1" 2>&1)"
-  if echo "$out" | grep -qi "accepted"; then echo "yes"
-  elif echo "$out" | grep -qi "rejected\|denied\|unnotarized"; then echo "no"
-  else echo "?"; fi
-}
-
 # run_capped <seconds> <outfile> <command...>: run a command, redirecting its
 # stdout to <outfile>, but hard-stop it after <seconds> (macOS has no
 # `timeout`). Used to keep the optional unified-log scan bounded.
@@ -171,6 +188,7 @@ run_capped() {
   kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null
 }
 
+collect() {
 # =====================================================================
 clear 2>/dev/null
 log "${BOLD}${C}"
@@ -242,12 +260,9 @@ for dir in "${LAUNCH_DIRS[@]}"; do
     case "$sig" in
       apple)        ok "$label → $prog [Apple-signed]" ;;
       devid:*)
-        # A real vendor — but check Apple actually notarized it (scanned for malware)
-        if [ "$(notarized "$prog")" = "no" ]; then
-          warn "$label → $prog [Developer ID ${sig#devid:}, NOT notarized] — verify this vendor"
-        else
-          info "$label → $prog [Developer ID ${sig#devid:}] — confirm vendor is known"
-        fi ;;
+        # The system's Gatekeeper assessment may contact Apple's trust services.
+        # Display the locally recorded signing metadata and leave notarization unknown.
+        info "$label → $prog [Developer ID ${sig#devid:}] — notarization not checked offline" ;;
       adhoc)        alert "$label → $prog [AD-HOC signed — common in malware]" ;;
       unsigned)     alert "$label → $prog [UNSIGNED]" ;;
       invalid)      alert "$label → $prog [signature INVALID/broken]" ;;
@@ -501,7 +516,7 @@ section "17. BASELINE DIFF — change detection across runs"
 # fingerprints your persistence + login items; every later run flags anything
 # ADDED since. A brand-new LaunchAgent between runs is a textbook implant.
 BASE="$HOME/.machunt_baseline.txt"
-CUR="$(mktemp "${TMPDIR:-/tmp}/machunt_cur.XXXXXX")"
+CUR="$SCAN_TMP/current-baseline"
 {
   for d in /Library/LaunchAgents /Library/LaunchDaemons "$HOME/Library/LaunchAgents"; do
     [ -d "$d" ] && find "$d" -name '*.plist' 2>/dev/null
@@ -520,9 +535,12 @@ if [ -f "$BASE" ]; then
   [ -n "$removed" ] && { info "Items removed since baseline (usually fine):"; echo "$removed" | sed 's/^/      - /' | tee -a "$REPORT"; }
   info "Accept current state as the new baseline:  cp \"$CUR\" \"$BASE\""
   info "Reset the baseline entirely:  rm \"$BASE\""
-else
-  cp "$CUR" "$BASE"
-  ok "Baseline saved to $BASE — future runs will alert you to anything new"
+elif [ "$WANT_REDACT" -eq 0 ]; then
+  if (set -C; cat "$CUR" > "$BASE") 2>/dev/null; then
+    ok "Baseline saved to $BASE — future runs will alert you to anything new"
+  else
+    info "A new baseline could not be saved."
+  fi
 fi
 rm -f "$CUR"
 
@@ -659,7 +677,7 @@ if [ "$WANT_DEEP" -eq 1 ]; then
   # for the hallmarks of a live infection: things run from /tmp, osascript
   # driving a shell, or pipe-to-shell downloads. Time-capped so it can't hang.
   info "Scanning the unified log (bounded to ~30s)..."
-  logtmp="$(mktemp "${TMPDIR:-/tmp}/machunt_log.XXXXXX")"
+  logtmp="$SCAN_TMP/unified-log"
   run_capped 30 "$logtmp" log show --style syslog --last 12h \
     --predicate 'process == "osascript" OR eventMessage CONTAINS "/tmp/" OR eventMessage CONTAINS "curl " OR eventMessage CONTAINS "base64 -d"'
   susp="$(grep -iE '/tmp/|/var/tmp/|/Users/Shared/|osascript.*(do shell|curl|http)|curl.*\|[[:space:]]*(sh|bash)|base64[[:space:]].*-d' "$logtmp" 2>/dev/null \
@@ -675,7 +693,9 @@ fi
 
 # =====================================================================
 section "SUMMARY"
+}
 
+tally() {
 # ----- Tally findings by severity (from the single findings file) --------
 CRIT_N="$(awk -F'\t' '$1=="crit"{n++} END{print n+0}' "$FIND_FILE")"
 HIGH_N="$(awk -F'\t' '$1=="high"{n++} END{print n+0}' "$FIND_FILE")"
@@ -693,6 +713,25 @@ elif [ "$SCORE" -ge 60 ]; then GRADE="D"; GCOL="$Y"
 else                           GRADE="F"; GCOL="$R"
 fi
 
+}
+
+write_shared() {
+  # Every substitution is a counter from tally() or one of its five letter grades.
+  printf 'MacHunt shared summary\nScore %d/100 (grade %s)\nCritical %d | High %d | Medium %d | Low %d\n' \
+    "$SCORE" "$GRADE" "$CRIT_N" "$HIGH_N" "$MED_N" "$LOW_N" > "$TEXT" || return 1
+  if [ "$WANT_HTML" -eq 1 ]; then
+    printf '%s\n' '<!doctype html><html lang="en"><meta charset="utf-8"><title>MacHunt shared summary</title><h1>MacHunt shared summary</h1>' > "$HTML" || return 1
+    printf '<p>Score %d/100 (grade %s)</p><dl><dt>Critical</dt><dd>%d</dd><dt>High</dt><dd>%d</dd><dt>Medium</dt><dd>%d</dd><dt>Low</dt><dd>%d</dd></dl></html>\n' \
+      "$SCORE" "$GRADE" "$CRIT_N" "$HIGH_N" "$MED_N" "$LOW_N" >> "$HTML" || return 1
+  fi
+  if [ "$WANT_JSON" -eq 1 ]; then
+    printf '{"tool":"machunt","shared":true,"score":%d,"grade":"%s","counts":{"critical":%d,"high":%d,"medium":%d,"low":%d}}\n' \
+      "$SCORE" "$GRADE" "$CRIT_N" "$HIGH_N" "$MED_N" "$LOW_N" > "$JSON" || return 1
+  fi
+  cat "$TEXT"
+}
+
+write_detailed() {
 log ""
 log "  ${BOLD}Security-posture score: ${GCOL}${SCORE}/100${N}${BOLD}  (grade ${GRADE})${N}"
 log "  ${R}${CRIT_N} critical${N}   ${R}${HIGH_N} high${N}   ${Y}${MED_N} notes${N}   ${C}${LOW_N} low${N}"
@@ -722,8 +761,9 @@ log "  Full report saved to: ${BOLD}$REPORT${N}"
 # copy_to_desktop <file> <label> — mirror an artifact to the Desktop (unless --no-desktop)
 copy_to_desktop() {
   [ "$NO_DESKTOP" -eq 0 ] || return 0
-  local dst="$HOME/Desktop/$(basename "$1")"
-  cp "$1" "$dst" 2>/dev/null && log "  ${G}$2 copied to your Desktop:${N} $dst"
+  local dst="$DESKTOP_DIR/$(basename "$1")"
+  [ ! -e "$dst" ] && [ ! -L "$dst" ] || return 0
+  (set -C; cat "$1" > "$dst") 2>/dev/null && log "  ${G}$2 copied to your Desktop:${N} $dst"
 }
 copy_to_desktop "$REPORT" "Report"
 
@@ -860,4 +900,19 @@ log "        BlockBlock alerts in real time when something installs persistence.
 log "    • Malwarebytes for Mac            — good at known adware/PUP removal."
 log ""
 
-exit 0
+}
+
+main() {
+  parse_options "$@"
+  prepare_output 2>/dev/null || { echo "Could not create private report files." >&2; return 1; }
+  if [ "$WANT_REDACT" -eq 1 ]; then
+    collect >/dev/null 2>&1
+    { tally && write_shared; } 2>/dev/null || { echo "Could not save the shared summary." >&2; return 1; }
+  else
+    collect
+    tally
+    write_detailed
+  fi
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi
